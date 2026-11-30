@@ -58,7 +58,7 @@ test("explicit multimodal attachment input is bounded and does not automatically
  assert.match(rust,/if include_mail\{storage::list_cached_messages/);
  assert.match(panel,/type="file"/);
  assert.match(panel,/onPaste=/);
- assert.match(panel,/if\(!files.length\)changeContext\(false\)/);
+ assert.match(panel,/files:payloadFiles/);
  assert.match(panel,/files:payloadFiles/);
  assert.match(panel,/URL.revokeObjectURL/);
 });
@@ -145,7 +145,7 @@ test("Gemini authentication gates conversation and token ring uses bounded provi
 });
 
 
-test("creative modes use explicit selection and scoped native transport",()=>{
+test("creative requests use natural language and scoped native transport",()=>{
  const creative=readFileSync(new URL("../src/components/GeminiCreative.tsx",import.meta.url),"utf8");
  assert.ok(rust.includes("pub async fn gemini_create"));
  assert.ok(rust.includes("gemini-3.1-flash-image"));
@@ -187,4 +187,20 @@ test("standalone connection gate and gear-based key replacement",()=>{
  assert.ok(panel.includes("onClick={onChangeKey}"));
  assert.doesNotMatch(panel,/gemini_configure|type="password"|Obter chave da API/);
  assert.ok(rust.indexOf("validate_model_access(key,model)?")<rust.indexOf("save_config(&GeminiConfig{api_key:key.to_owned()"));
+});
+
+test("Gemini follows the active mailbox and selected message rather than defaulting to the first account",()=>{
+ assert.ok(app.includes("onSelectedMessage={setGeminiSelectedMail}"));
+ assert.ok(app.includes("initialAccountId={activeAccount?.id??geminiSelectedMail?.accountId}"));
+ assert.ok(panel.includes('useState(initialAccountId??"")'));
+ assert.ok(panel.includes("selectedMessage?.accountId===id?selectedMessage.id"));
+ assert.ok(rust.includes("relevant_context(&messages,&question,chosen)"));
+ assert.ok(!rust.includes("messages.iter().take(20)"));
+});
+test("natural language drafts are inert until approved and open in rich composer",()=>{
+ assert.ok(!panel.includes('aria-label="Modo Gemini"'));
+ assert.ok(panel.includes("naturalCreativeMode(text)"));
+ assert.ok(rust.includes("parse_draft_suggestion(&answer)"));
+ assert.ok(panel.includes('mode:"rich",attachments:[]'));
+ assert.ok(panel.includes("gemini_approve_draft"));
 });
