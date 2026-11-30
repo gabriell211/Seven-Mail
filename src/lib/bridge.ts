@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DavResource, DavObject, AccountProfile, MailAttachmentInfo, MailAttachmentPreview, MailFolder, MailMessage, OutboxFlushResult, ProviderSettings, QueueOperation, QueuedAttachment, RuntimeInfo, WorkspaceDocument, WorkspaceKind } from "../types";
 
+import { createSingleFlight, mailboxTransferKey } from "./mail-transfer";
+
 const hasTauri = () => "__TAURI_INTERNALS__" in window;
 
 async function command<T>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -8,6 +10,34 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
   return invoke<T>(name, args);
 }
 
+const receiveFlight = createSingleFlight<number>();
+const idleFlight = createSingleFlight<boolean>();
+const actionFlight = createSingleFlight<number>();
+const outboxFlight = createSingleFlight<OutboxFlushResult>();
+export type OutboxEvent = {type:"start"} | {type:"result";result:OutboxFlushResult} | {type:"error";error:unknown};
+const outboxListeners = new Set<(event:OutboxEvent)=>void>();
+export function subscribeOutbox(listener:(event:OutboxEvent)=>void):()=>void {
+  outboxListeners.add(listener);
+  return ()=>{outboxListeners.delete(listener);};
+}
+function publishOutbox(event:OutboxEvent) {
+  for(const listener of outboxListeners) {
+    try { listener(event); } catch { /* Observer cannot interrupt mail transfer. */ }
+  }
+}
+function flushOutbox():Promise<OutboxFlushResult> {
+  return outboxFlight("outbox", async()=>{
+    publishOutbox({type:"start"});
+    try {
+      const result=await command<OutboxFlushResult>("flush_outbox");
+      publishOutbox({type:"result",result});
+      return result;
+    } catch(error) {
+      publishOutbox({type:"error",error});
+      throw error;
+    }
+  });
+}
 export interface CloudBinding {
   ownerId: string;
   enabled: boolean;
@@ -75,14 +105,14 @@ export const bridge = {
   deleteDavContact: (accountId: string, resource?: DavResource): Promise<void> => command("delete_dav_contact", { accountId, resource: resource ?? null }),
   testSmtpConnection: (accountId: string): Promise<boolean> => command("test_smtp_connection", { accountId }),
   testImapConnection: (accountId: string): Promise<boolean> => command("test_imap_connection", { accountId }),
-  syncInbox: (accountId: string, limit = 50): Promise<number> => command("sync_inbox", { accountId, limit }),
-  waitForMailPush: (accountId: string, folderPath = "INBOX", timeoutSeconds = 55): Promise<boolean> => command("wait_for_mail_push", { accountId, folderPath, timeoutSeconds }),
+  syncInbox: (accountId: string, limit = 50): Promise<number> => receiveFlight(mailboxTransferKey(accountId,"INBOX"),()=>command<number>("sync_inbox", { accountId, limit })),
+  waitForMailPush: (accountId: string, folderPath = "INBOX", timeoutSeconds = 55): Promise<boolean> => idleFlight(mailboxTransferKey(accountId,folderPath),()=>command<boolean>("wait_for_mail_push", { accountId, folderPath, timeoutSeconds })),
   listFolders: (accountId: string): Promise<MailFolder[]> => command("list_mail_folders", { accountId }),
-  syncFolder: (accountId: string, path: string, label: string, limit = 50): Promise<number> => command("sync_mail_folder", { accountId, path, label, limit }),
+  syncFolder: (accountId: string, path: string, label: string, limit = 50): Promise<number> => receiveFlight(mailboxTransferKey(accountId,path),()=>command<number>("sync_mail_folder", { accountId, path, label, limit })),
   createFolder: (accountId: string, name: string): Promise<void> => command("create_mail_folder", { accountId, name }),
   renameFolder: (accountId: string, path: string, label: string, name: string): Promise<void> => command("rename_mail_folder", { accountId, path, label, name }),
   deleteFolder: (accountId: string, path: string, label: string): Promise<void> => command("delete_mail_folder", { accountId, path, label }),
-  flushMailActions: (accountId: string): Promise<number> => command("flush_mail_actions", { accountId }),
+  flushMailActions: (accountId: string): Promise<number> => actionFlight(accountId,()=>command<number>("flush_mail_actions", { accountId })),
   listCachedMessages: (accountId?: string): Promise<MailMessage[]> => command("list_cached_messages", { accountId: accountId ?? null }),
   searchCachedMessageIds: (query: string, accountId?: string): Promise<string[]> => command("search_cached_message_ids", { accountId: accountId ?? null, query }),
   cacheMessage: (message: MailMessage): Promise<void> => command("cache_message", { message }),
@@ -92,7 +122,7 @@ export const bridge = {
     command("stage_message_as_eml", { operationId, accountId, messageId, suggestedName }),
   cancelOperation: (operationId: string): Promise<boolean> => command("cancel_operation", { operationId }),
   listQueue: (): Promise<QueueOperation[]> => command("list_queue"),
-  flushOutbox: (): Promise<OutboxFlushResult> => command("flush_outbox"),
+  flushOutbox,
   messageAction: (accountId: string, messageId: string, action: "read" | "unread" | "flag" | "unflag" | "pin" | "unpin" | "archive" | "delete" | "spam" | "inbox"): Promise<MailMessage> =>
     command("message_action", { accountId, messageId, action }),
   moveMessageToFolder: (accountId: string, messageId: string, targetPath: string, targetLabel: string): Promise<MailMessage> =>

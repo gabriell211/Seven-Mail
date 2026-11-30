@@ -11,6 +11,7 @@ mod interchange;
 mod ldap_sync;
 mod local_crypto;
 mod models;
+mod mail_notification;
 mod oauth;
 mod pop3_sync;
 mod provider_native;
@@ -1625,6 +1626,7 @@ pub fn run() {
             read_file_data_url,
             write_text_file,
             show_native_notification,
+            mail_notification::show_mail_notification,
             export_pst,
             import_pst,
             import_eml,
