@@ -9,6 +9,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon, type IconName } from "./icons";
 import { bridge, subscribeOutbox } from "./lib/bridge";
 import { feedbackFromResult, sameFeedback, summarizeQueue, type TransferFeedback } from "./lib/mail-transfer";
+import { createMailboxScheduler, nextMailboxDelay, replaceAccountSnapshot, type SyncPriority } from "./lib/mailbox-scheduler";
 import { GeminiPanel,GeminiMark } from "./components/GeminiPanel";
 import { GeminiConnectionDialog } from "./components/GeminiConnectionDialog";
 import { PersistentCalendarView, PersistentNotesView, PersistentPeopleView, PersistentRulesView, PersistentTasksView } from "./components/WorkspaceViews";
@@ -1422,7 +1423,12 @@ function UnlockedApp() {
   const [outboxSummary,setOutboxSummary]=useState({pending:0,retry:0,failed:0,uncertain:0});
   const [outboxWakeAt,setOutboxWakeAt]=useState<number>();
   const manualSyncRunning=useRef(false);
-  const scheduledSyncRunning=useRef(false);
+
+  const mailboxFailures=useRef(new Map<string,{accountId:string;detail:string}>());
+  const activeReceives=useRef(0);
+  const [receiveCount,setReceiveCount]=useState(0);
+  const auxiliarySync=useRef(new Map<string,number>());
+  const auxiliaryRunning=useRef(new Set<string>());
   const externalOpenInitialized = useRef(false);
   const [bootState,setBootState] = useState({
     runtime: false,
@@ -1443,6 +1449,7 @@ function UnlockedApp() {
   },[]);
   const latestSettings=useRef(settings);
   latestSettings.current=settings;
+  const [scheduleMailbox]=useState(()=>createMailboxScheduler<number>(()=>latestSettings.current.maxConcurrentSyncs??2));
   const effectiveTheme=resolveTheme(settings.theme,systemDark);
   useEffect(()=>{applyTheme(effectiveTheme,systemDark);},[effectiveTheme,systemDark]);
   const toggleTheme=()=>setSettings(current=>({...current,theme:nextTheme(current.theme,systemDark)}));
@@ -1460,10 +1467,14 @@ function UnlockedApp() {
   const profileAccounts = useMemo(()=>activeProfile
     ? accounts.filter((account)=>activeProfile.accountIds.includes(account.id))
     : accounts,[activeProfile,accounts]);
+  const latestAccounts=useRef(profileAccounts);
+  latestAccounts.current=profileAccounts;
   const unified = activeId==="__all__";
   const activeAccount = unified ? undefined : (profileAccounts.find(a=>a.id===activeId)||profileAccounts[0]);
   const currentMailbox=useRef({unified,accountId:activeAccount?.id});
   currentMailbox.current={unified,accountId:activeAccount?.id};
+  const latestFolder=useRef(selectedFolder);
+  latestFolder.current=selectedFolder;
   const composeAccount = activeAccount ?? profileAccounts.find((account)=>account.isDefault) ?? profileAccounts[0];
   const bootReady = bootState.runtime && bootState.accounts && bootState.workspace && bootState.messages;
   const unreadBadgeCount=useMemo(
@@ -2933,6 +2944,7 @@ function UnlockedApp() {
   },[settings.notificationsEnabled,settings.quietHoursEnabled,settings.quietHoursStart,settings.quietHoursEnd]);
 
   useEffect(()=>{
+    if(launchMessageId)return;
     let disposed=false;
     let flushing=false;
     let queueRead=0;
@@ -2985,7 +2997,7 @@ function UnlockedApp() {
     const online=()=>void flush();
     window.addEventListener("online",online);
     return()=>{disposed=true;unsubscribe();window.clearInterval(timer);window.removeEventListener("online",online);};
-  },[profileAccounts]);
+  },[profileAccounts,launchMessageId]);
 
   useEffect(()=>{
     if(outboxWakeAt===undefined)return;
@@ -3002,114 +3014,120 @@ function UnlockedApp() {
     return()=>window.clearTimeout(timer);
   },[undoSend]);
 
-  useEffect(()=>{
-    if (profileAccounts.length===0){
-      setSyncState("unknown");
-      setSyncError(undefined);
-      return;
-    }
+  function publishReceiveHealth() {
+    const allowed=new Set(latestAccounts.current.filter(account=>!account.muted).map(account=>account.id));
+    const errors=[...mailboxFailures.current.values()].filter(item=>allowed.has(item.accountId));
+    setSyncError(!navigator.onLine?"Sem conexão com a internet.":errors.length?errors.map(item=>item.detail).join(" · "):undefined);
+    setSyncState(!navigator.onLine?"offline":errors.length?"error":activeReceives.current?"syncing":allowed.size?"synced":"unknown");
+  }
 
-    let disposed = false;
-    const run = async () => {
-      if(disposed||scheduledSyncRunning.current||manualSyncRunning.current) return;
-      if(!navigator.onLine){
-        setSyncState("offline");
-        setSyncError("Sem conexão com a internet.");
-        return;
-      }
+  function syncAuxiliary(account:AccountProfile) {
+    if(auxiliaryRunning.current.has(account.id)||(auxiliarySync.current.get(account.id)??0)>Date.now()-15*60_000)return;
+    auxiliaryRunning.current.add(account.id);
+    void Promise.allSettled([syncDavForAccount(account),syncLdapForAccount(account)]).then(results=>{
+      if(results.every(result=>result.status==="fulfilled"))auxiliarySync.current.set(account.id,Date.now());
+    }).finally(()=>auxiliaryRunning.current.delete(account.id));
+  }
 
-      const targets=profileAccounts.filter((account)=>!account.muted);
-      if(targets.length===0){
-        setSyncState("unknown");
-        setSyncError("Todas as contas estão com sincronização silenciada.");
-        return;
-      }
-
-      scheduledSyncRunning.current=true;
-      setSyncState("syncing");
-      setSyncError(undefined);
-      const errors:string[]=[];
-      try {
-      await forEachConcurrent(targets,settings.maxConcurrentSyncs??2,async(account)=>{
-        if(disposed) return;
-        try {
-          const before = await bridge.listCachedMessages(account.id);
-          const known = new Set(before.map((message)=>message.id));
-
-          const limit=settings.memorySaverEnabled?25:50;
-          // For an empty cache, expose the first small batch before retrieving the rest.
-          if(before.length===0){
-            await bridge.syncFolder(account.id,"INBOX","Caixa de entrada",10);
-            if(!disposed){
-              const scope=currentMailbox.current;
-              if(scope.unified||scope.accountId===account.id){
-                const initial=await bridge.listCachedMessages(scope.unified?undefined:account.id);
-                if(!disposed&&currentMailbox.current.unified===scope.unified&&currentMailbox.current.accountId===scope.accountId)setMessages(initial);
-              }
-            }
-          }
-          await bridge.syncFolder(account.id,"INBOX","Caixa de entrada",before.length===0?limit-10:limit);
-          const synced = await bridge.listCachedMessages(account.id);
-          await applySenderPolicies(synced);
-          const policyApplied = await bridge.listCachedMessages(account.id);
-          await executeRules(policyApplied.filter((message)=>message.folder==="Caixa de entrada"));
-          const after = await bridge.listCachedMessages(account.id);
-          const fresh = before.length===0
-            ? []
-            : after.filter((message)=>message.folder==="Caixa de entrada"&&!known.has(message.id));
-
-          if (!disposed && !currentMailbox.current.unified && currentMailbox.current.accountId===account.id) {
-            setMessages(after);
-          }
-          await applyFreshAutomations(fresh,account);
-          await Promise.all([
-            syncDavForAccount(account),
-            syncLdapForAccount(account).catch(()=>undefined),
-          ]);
-          if (!disposed && fresh.length>0 && latestSettings.current.notificationsEnabled && !notificationsMutedNow(latestSettings.current)) {
-            void surfaceNewMessages(fresh);
-          }
-          void pushCloudMessages(after).catch(() => undefined);
-        } catch (reason) {
-          errors.push(`${account.email}: ${reason instanceof Error?reason.message:String(reason)}`);
+  function requestMailbox(accountId:string,path:string,label:string,priority:SyncPriority=1):Promise<number> {
+    return scheduleMailbox(accountId,path,priority,async()=>{
+      const account=latestAccounts.current.find(item=>item.id===accountId&&!item.muted);
+      if(!account||!navigator.onLine)return 0;
+      if(account.incomingProtocol==="pop3"&&path.toUpperCase()!=="INBOX")return 0;
+      const inbox=path.toUpperCase()==="INBOX";
+      const key=JSON.stringify([accountId,inbox?"INBOX":path]);
+      activeReceives.current++;
+      setReceiveCount(activeReceives.current);
+      publishReceiveHealth();
+      try{
+        const before=await bridge.listCachedMessages(accountId);
+        const known=new Set(before.map(message=>message.id));
+        const prefs=latestSettings.current;
+        const limit=prefs.memorySaverEnabled?25:(prefs.mailPageSize??50);
+        // Apply pending read/move actions before importing server flags.
+        await bridge.flushMailActions(accountId);
+        const initial=inbox&&!before.some(message=>message.folder==="Caixa de entrada");
+        const batchLimit=initial?Math.min(10,limit):limit;
+        const imported=await bridge.syncFolder(accountId,path,label,batchLimit);
+        let after=await bridge.listCachedMessages(accountId);
+        if(inbox){
+          await applySenderPolicies(after);
+          const policyApplied=await bridge.listCachedMessages(accountId);
+          await executeRules(policyApplied.filter(message=>message.folder==="Caixa de entrada"));
+          after=await bridge.listCachedMessages(accountId);
+          const fresh=initial?[]:after.filter(message=>message.folder==="Caixa de entrada"&&!known.has(message.id));
+          // Historical imports are not live arrivals and must not trigger automatic replies.
+          const recent=recentNotificationMessages(fresh,Date.now());
+          await applyFreshAutomations(recent,account);
+          if(recent.length&&latestSettings.current.notificationsEnabled&&!notificationsMutedNow(latestSettings.current))surfaceNewMessages(recent);
+          syncAuxiliary(account);
         }
-      });
-
-      if (!disposed && currentMailbox.current.unified) {
-        const unifiedMessages = await bridge.listCachedMessages().catch(() => null);
-        if (!disposed && currentMailbox.current.unified && unifiedMessages) setMessages(unifiedMessages);
-      }
-      if(disposed) return;
-      if(errors.length){
-        setSyncError(errors.join(" · "));
-        setSyncState("error");
-      }else{
+        if(!latestAccounts.current.some(item=>item.id===accountId&&!item.muted))return imported;
+        const scope=currentMailbox.current;
+        if(scope.unified)setMessages(current=>replaceAccountSnapshot(current,accountId,after));
+        else if(scope.accountId===accountId)setMessages(after);
+        void pushCloudMessages(after).catch(()=>undefined);
+        mailboxFailures.current.delete(key);
         setLastSyncAt(Date.now());
-        setSyncError(undefined);
-        setSyncState("synced");
+        return initial&&imported===batchLimit?limit:imported;
+      }catch(reason){
+        mailboxFailures.current.set(key,{accountId,detail:`${account.email} · ${label}: ${reason instanceof Error?reason.message:String(reason)}`});
+        throw reason;
+      }finally{
+        activeReceives.current--;
+        setReceiveCount(activeReceives.current);
+        publishReceiveHealth();
       }
-      } finally {
-        scheduledSyncRunning.current=false;
-      }
-    };
+    });
+  }
+  const requestMailboxRef=useRef(requestMailbox);
+  requestMailboxRef.current=requestMailbox;
 
-    const intervalMs = settings.syncIntervalMinutes * 60_000 * (settings.batterySaverEnabled ? 2 : 1);
-    void run();
-    const timer = window.setInterval(()=>void run(),intervalMs);
-    const online = () => void run();
-    const offline = () => {
-      setSyncState("offline");
-      setSyncError("Sem conexão com a internet.");
+  useEffect(()=>{
+    if(!bootReady||launchMessageId)return;
+    let disposed=false;
+    const timers=new Map<string,number>();
+    const active=new Set<string>();
+    const failures=new Map<string,number>();
+    const passes=new Map<string,number>();
+    function clear(accountId:string){const timer=timers.get(accountId);if(timer!==undefined)window.clearTimeout(timer);timers.delete(accountId);}
+    const poll=async(accountId:string)=>{
+      clear(accountId);
+      if(disposed||active.has(accountId))return;
+      const account=latestAccounts.current.find(item=>item.id===accountId&&!item.muted);
+      if(!account)return;
+      active.add(accountId);
+      let count=0;
+      try{
+        if(navigator.onLine){
+          count=await requestMailboxRef.current(accountId,"INBOX","Caixa de entrada",currentMailbox.current.accountId===accountId?1:0);
+          failures.set(accountId,0);
+        }
+      }catch{failures.set(accountId,(failures.get(accountId)??0)+1);}
+      finally{
+        active.delete(accountId);
+        if(disposed)return;
+        const prefs=latestSettings.current;
+        const limit=prefs.memorySaverEnabled?25:(prefs.mailPageSize??50);
+        const full=count>=limit;
+        const streak=full?(passes.get(accountId)??0)+1:0;
+        const delay=nextMailboxDelay(prefs.syncIntervalMinutes*60_000*(prefs.batterySaverEnabled?2:1),failures.get(accountId)??0,full,streak,navigator.onLine);
+        passes.set(accountId,streak>=4?0:streak);
+        timers.set(accountId,window.setTimeout(()=>void poll(accountId),delay));
+      }
     };
+    const online=()=>{
+      for(const account of latestAccounts.current.filter(item=>!item.muted))void poll(account.id);
+    };
+    const offline=()=>publishReceiveHealth();
+    // The active account enters the scheduler first; remaining accounts follow.
+    const targets=profileAccounts.filter(account=>!account.muted).sort((a,b)=>Number(b.id===currentMailbox.current.accountId)-Number(a.id===currentMailbox.current.accountId));
+    for(const account of targets)void poll(account.id);
+    if(!targets.length)publishReceiveHealth();
     window.addEventListener("online",online);
     window.addEventListener("offline",offline);
-    return ()=>{
-      disposed=true;
-      window.clearInterval(timer);
-      window.removeEventListener("online",online);
-      window.removeEventListener("offline",offline);
-    };
-  },[profileAccounts,settings.syncIntervalMinutes,settings.batterySaverEnabled,settings.memorySaverEnabled,settings.maxConcurrentSyncs]);
+    return()=>{disposed=true;for(const timer of timers.values())window.clearTimeout(timer);window.removeEventListener("online",online);window.removeEventListener("offline",offline);};
+  },[bootReady,profileAccounts,launchMessageId]);
 
   useEffect(()=>{
     if(!bootReady||settings.autoUpdateEnabled===false||!runtime||runtime.platform==="browser") return;
@@ -3149,113 +3167,52 @@ function UnlockedApp() {
   },[bootReady,runtime?.platform,settings.autoUpdateEnabled]);
 
   useEffect(()=>{
-    if(!bootReady||profileAccounts.length===0) return;
+    if(!bootReady||launchMessageId)return;
     let disposed=false;
-    const sleep=(ms:number)=>new Promise<void>((resolve)=>window.setTimeout(resolve,ms));
-
+    const sleep=(ms:number)=>new Promise<void>(resolve=>window.setTimeout(resolve,ms));
     for(const account of profileAccounts){
-      if(account.incomingProtocol==="pop3"||account.muted) continue;
+      if(account.incomingProtocol==="pop3"||account.muted)continue;
       void (async()=>{
         let failures=0;
         while(!disposed){
+          if(!navigator.onLine){await sleep(5000);continue;}
           try{
-            // INBOX stays under IDLE regardless of which folder is open.
             const changed=await bridge.waitForMailPush(account.id,"INBOX",55);
-            if(disposed) return;
+            if(disposed)return;
+            if(changed)await requestMailboxRef.current(account.id,"INBOX","Caixa de entrada",2);
+            else await sleep(500);
             failures=0;
-            if(!changed) continue;
-
-            const before=await bridge.listCachedMessages(account.id).catch(()=>[] as MailMessage[]);
-            const known=new Set(before.map((message)=>message.id));
-            await bridge.syncInbox(account.id,settings.memorySaverEnabled?25:(settings.mailPageSize??50));
-            const after=await bridge.listCachedMessages(account.id);
-            const fresh=after.filter((message)=>message.folder==="Caixa de entrada"&&!known.has(message.id));
-            await applySenderPolicies(fresh);
-            await executeRules(fresh);
-            await applyFreshAutomations(fresh,account);
-            if(disposed)return;
-            const scope=currentMailbox.current;
-            if(!scope.unified&&scope.accountId===account.id)setMessages(after);
-            if(scope.unified){const all=await bridge.listCachedMessages();if(!disposed&&currentMailbox.current.unified)setMessages(all);}
-            if(disposed)return;
-            if(fresh.length>0&&latestSettings.current.notificationsEnabled&&!notificationsMutedNow(latestSettings.current)){
-              void surfaceNewMessages(fresh);
-            }
-            void pushCloudMessages(after).catch(()=>undefined);
-            setLastSyncAt(Date.now());
-            setSyncError(undefined);
-            setSyncState("synced");
-          }catch(reason){
-            failures+=1;
-            if(!disposed){
-              setSyncError(`${account.email}: ${reason instanceof Error?reason.message:String(reason)}`);
-              setSyncState(navigator.onLine?"error":"offline");
-            }
-            // Fast reconnect first, then bounded backoff on repeated network/auth errors.
-            await sleep(Math.min(30_000,Math.max(1500,failures*2500)));
+          }catch{
+            failures++;
+            // A failed IDLE connection is not a failed receive: periodic polling remains authoritative.
+            await sleep(Math.min(60_000,2500*2**Math.min(failures-1,5)));
           }
         }
       })();
     }
-
-    return ()=>{disposed=true;};
-  },[
-    bootReady,
-    profileAccounts,
-    settings.memorySaverEnabled,
-    settings.mailPageSize,
-  ]);
+    return()=>{disposed=true;};
+  },[bootReady,profileAccounts,launchMessageId]);
 
   useEffect(()=>{
-    if(!bootReady||!activeAccount||unified||activeAccount.incomingProtocol==="pop3"||activeAccount.muted) return;
-    if(selectedFolder.path.toLocaleUpperCase("en-US")==="INBOX") return;
-
+    if(!bootReady||launchMessageId||!activeAccount||unified||activeAccount.incomingProtocol==="pop3"||activeAccount.muted||selectedFolder.path.toUpperCase()==="INBOX")return;
     let disposed=false;
-    const sleep=(ms:number)=>new Promise<void>((resolve)=>window.setTimeout(resolve,ms));
+    const accountId=activeAccount.id,path=selectedFolder.path,label=selectedFolder.name;
+    const sleep=(ms:number)=>new Promise<void>(resolve=>window.setTimeout(resolve,ms));
     void (async()=>{
       let failures=0;
       while(!disposed){
+        if(!navigator.onLine){await sleep(5000);continue;}
         try{
-          const changed=await bridge.waitForMailPush(activeAccount.id,selectedFolder.path,55);
-          if(disposed) return;
+          const changed=await bridge.waitForMailPush(accountId,path,55);
+          if(disposed)return;
+          if(changed)await requestMailboxRef.current(accountId,path,label,2);
+          else await sleep(500);
           failures=0;
-          if(!changed) continue;
-
-          await bridge.syncFolder(
-            activeAccount.id,
-            selectedFolder.path,
-            selectedFolder.name,
-            settings.memorySaverEnabled?25:(settings.mailPageSize??50),
-          );
-          const after=await bridge.listCachedMessages(activeAccount.id);
-          if(!disposed) setMessages(after);
-          void pushCloudMessages(after).catch(()=>undefined);
-          setLastSyncAt(Date.now());
-          setSyncError(undefined);
-          setSyncState("synced");
-        }catch(reason){
-          failures+=1;
-          if(!disposed){
-            setSyncError(`${activeAccount.email} · ${selectedFolder.name}: ${reason instanceof Error?reason.message:String(reason)}`);
-            setSyncState(navigator.onLine?"error":"offline");
-          }
-          await sleep(Math.min(30_000,Math.max(1500,failures*2500)));
-        }
+        }catch{failures++;await sleep(Math.min(60_000,2500*2**Math.min(failures-1,5)));}
       }
     })();
-
-    return ()=>{disposed=true;};
-  },[
-    bootReady,
-    activeAccount?.id,
-    activeAccount?.incomingProtocol,
-    activeAccount?.muted,
-    unified,
-    selectedFolder.path,
-    selectedFolder.name,
-    settings.memorySaverEnabled,
-    settings.mailPageSize,
-  ]);
+    return()=>{disposed=true;};
+  },[bootReady,launchMessageId,activeAccount?.id,activeAccount?.incomingProtocol,activeAccount?.muted,unified,selectedFolder.path,selectedFolder.name]);
 
   useEffect(()=>{
     const onKeyDown = (event: KeyboardEvent) => {
@@ -3468,64 +3425,22 @@ function UnlockedApp() {
     setSearch("");
     setFocusMessageId(undefined);
     if(accountId==="__all__"||!navigator.onLine) return;
-    void bridge.syncFolder(accountId,next.path,next.name,settings.memorySaverEnabled?25:50)
-      .then(()=>bridge.listCachedMessages(accountId))
-      .then(nextMessages=>{
-        if(mailboxNavigation.current!==request) return;
-        setMessages(nextMessages);
-        setLastSyncAt(Date.now());
-        setSyncError(undefined);
-        setSyncState("synced");
-      }).catch(reason=>{
-        if(mailboxNavigation.current!==request) return;
-        setSyncError(reason instanceof Error?reason.message:String(reason));
-        setSyncState(navigator.onLine?"error":"offline");
-      });
+    void requestMailboxRef.current(accountId,next.path,next.name,2).catch(()=>undefined);
   }
 
   async function syncNow(allAccounts=false) {
-    if (profileAccounts.length===0 || manualSyncRunning.current || scheduledSyncRunning.current) return;
-    if(!navigator.onLine){
-      setSyncState("offline");
-      setSyncError("Sem conexão com a internet.");
-      return;
-    }
+    if(manualSyncRunning.current)return;
+    if(!navigator.onLine){publishReceiveHealth();return;}
+    const scope=currentMailbox.current;
+    const targets=latestAccounts.current.filter(account=>!account.muted&&(allAccounts||scope.unified||account.id===scope.accountId));
+    if(!targets.length)return;
     manualSyncRunning.current=true;
-    setSyncState("syncing");
-    setSyncError(undefined);
-    try {
-      const targets = (allAccounts||unified ? profileAccounts : (activeAccount ? [activeAccount] : [])).filter((account)=>!account.muted);
-      if(targets.length===0){
-        setSyncState("unknown");
-        setSyncError("Nenhuma conta ativa para sincronizar.");
-        return;
-      }
-      if(allAccounts) await bridge.flushOutbox();
-      await forEachConcurrent(targets,settings.maxConcurrentSyncs??2,async(account)=>{
-        await bridge.flushMailActions(account.id).catch(() => 0);
-        const path = allAccounts||unified ? "INBOX" : selectedFolder.path;
-        const label = allAccounts||unified ? "Caixa de entrada" : selectedFolder.name;
-        await bridge.syncFolder(account.id,path,label,settings.memorySaverEnabled?25:50);
-        await Promise.all([
-          syncDavForAccount(account),
-          syncLdapForAccount(account).catch(()=>undefined),
-        ]);
-      });
-      const synced = await bridge.listCachedMessages(unified ? undefined : activeAccount?.id);
-      await applySenderPolicies(synced);
-      const policyApplied = await bridge.listCachedMessages(unified ? undefined : activeAccount?.id);
-      await executeRules(policyApplied.filter((message)=>message.folder==="Caixa de entrada"));
-      const refreshed = await bridge.listCachedMessages(unified ? undefined : activeAccount?.id);
-      if(currentMailbox.current.unified===unified&&currentMailbox.current.accountId===activeAccount?.id)setMessages(refreshed);
-      void pushCloudMessages(refreshed).catch(() => undefined);
-      setLastSyncAt(Date.now());
-      setSyncError(undefined);
-      setSyncState("synced");
-    } catch (reason) {
-      console.error(reason);
-      setSyncError(reason instanceof Error?reason.message:String(reason));
-      setSyncState("error");
-    }finally{manualSyncRunning.current=false;}
+    try{
+      const folder=latestFolder.current;
+      const jobs=targets.map(account=>requestMailboxRef.current(account.id,allAccounts||scope.unified?"INBOX":folder.path,allAccounts||scope.unified?"Caixa de entrada":folder.name,2));
+      if(allAccounts)await Promise.allSettled([bridge.flushOutbox(),...jobs]);
+      else await Promise.allSettled(jobs);
+    }finally{manualSyncRunning.current=false;publishReceiveHealth();}
   }
 
   async function applyMessageAction(messageId:string, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
@@ -3638,12 +3553,12 @@ function UnlockedApp() {
           <summary title="Progresso de envio e recebimento" aria-label="Progresso de envio e recebimento"><Icon name={syncState==="error"||outboxSummary.failed||sendFeedback?.state==="error"?"shield":"refresh"} size={15}/><span>{syncState==="offline"?"Offline":syncState==="error"||outboxSummary.failed||outboxSummary.retry||sendFeedback?.state==="error"?"Atenção":(outboxBusy&&(outboxSummary.pending+outboxSummary.retry>0))||syncState==="syncing"?"Atualizando":outboxSummary.pending?"Na fila":profileAccounts.length?"Enviar/Receber":"Sem conta"}</span></summary>
           <div className="mail-transfer-details">
             <b>Envio e recebimento</b>
-            <small>{syncState==="syncing"?"Recebendo mensagens em segundo plano":syncState==="error"?"Falha na sincronização":syncState==="offline"?"Sem conexão":lastSyncAt?`Última sincronização: ${new Date(lastSyncAt).toLocaleString()}`:"Sincronização ainda não confirmada"}</small>
+            <small>{receiveCount>0?`Atualizando ${receiveCount} caixa(s) em segundo plano`:syncState==="error"?"Falha na sincronização":syncState==="offline"?"Sem conexão":lastSyncAt?`Última sincronização: ${new Date(lastSyncAt).toLocaleString()}`:"Sincronização ainda não confirmada"}</small>
             {syncError&&<p className="transfer-error">{syncError}</p>}
             <small>{outboxBusy?"Enviando pela caixa de saída · ":""}{outboxSummary.pending} na fila · {outboxSummary.retry} em nova tentativa · {outboxSummary.failed} com falha</small>
             {outboxSummary.uncertain>0&&<p className="transfer-error">{outboxSummary.uncertain} envio(s) sem confirmação. Confira Enviados antes de reenviar.</p>}
             {sendFeedback&&<div className="transfer-feedback-detail"><b>{sendFeedback.title}</b><small>{sendFeedback.detail}</small><button type="button" className="secondary" onClick={()=>setSendFeedback(null)}>Dispensar aviso</button></div>}
-            <button type="button" className="secondary" disabled={manualSyncRunning.current||scheduledSyncRunning.current||!profileAccounts.length} onClick={()=>void syncNow(true)}><Icon name="refresh" size={14}/> Enviar/receber agora</button>
+            <button type="button" className="secondary" disabled={!profileAccounts.length||manualSyncRunning.current} onClick={()=>void syncNow(true)}><Icon name="refresh" size={14}/> Enviar/receber agora</button>
           </div>
         </details>
         {undoSend&&<button type="button" className="secondary transfer-undo" onClick={()=>void undoQueuedSend()} title="Cancelar envio pendente">Desfazer envio</button>}
@@ -3657,7 +3572,7 @@ function UnlockedApp() {
         </div>}
       </header>
       <div className="content" role="region" aria-label={NAV.find((item)=>item.id===section)?.label??"Conteúdo"}>
-        {section==="mail"&&<MailView accounts={profileAccounts} messages={filtered} unfilteredMessages={scoped} activeAccount={activeAccount} folders={mailFolders} folder={selectedFolder} localDrafts={localDrafts} categories={categories} savedSearches={savedSearches} onOpenDraft={openDraft} onComposeFromMessage={composeFromMessage} onForwardAsAttachment={(message)=>void forwardAsAttachment(message)} onComposeWithAttachments={(message)=>void composeWithAttachments(message)} onResendMessage={(message)=>void resendMessage(message)} onRedirectMessage={(message)=>void redirectMessage(message)} onRecallMessage={(message)=>void recallMessage(message)} onCreateTaskFromMessage={(message)=>void createTaskFromMessage(message)} onCreateEventFromMessage={(message)=>void createEventFromMessage(message)} onImportEml={activeAccount?()=>void importEml():undefined} onExportEml={(message)=>void exportEml(message)} onCreateCategory={()=>void createCategory()} onEditCategory={(category)=>void editCategory(category)} onDeleteCategory={(category)=>void deleteCategory(category)} onToggleCategory={(message,category)=>void toggleMessageCategory(message,category)} onToggleCategoryFavorite={(category)=>void toggleCategoryFavorite(category)} onUseSavedSearch={(item)=>setSearch(item.query)} onDeleteSavedSearch={(item)=>void deleteSavedSearch(item)} onCreateFolder={activeAccount?()=>void createCustomFolder():undefined} onCreateSubfolder={activeAccount?(folder)=>void createCustomFolder(folder):undefined} onRenameFolder={activeAccount?(folder)=>void renameCustomFolder(folder):undefined} onDeleteFolder={activeAccount?(folder)=>void deleteCustomFolder(folder):undefined} onMoveToFolder={activeAccount?(message,folder)=>void moveToFolder(message,folder):undefined} onCopyToFolder={activeAccount?(message,folder)=>void copyToFolder(message,folder):undefined} onMoveToAccount={(message,targetAccountId)=>void moveMessageAcrossAccounts(message,targetAccountId)} onToggleFolderFavorite={activeAccount?(folder)=>void toggleFolderFavorite(folder):undefined} onReorderFolder={activeAccount?(folder,direction)=>reorderFolder(folder,direction):undefined} onUpdateMetadata={(message,metadata)=>void updateMessageMetadata(message,metadata)} onIgnoreConversation={(message)=>void ignoreConversation(message)} onSetSenderCleanup={setSenderCleanup} onAllowRemoteContent={(sender)=>setSettings((current)=>({...current,remoteContentAllowedSenders:[...new Set([...(current.remoteContentAllowedSenders??[]),sender.toLocaleLowerCase("pt-BR")])]}))} onBlockSender={(email)=>addPolicy("blockedSenders",email)} onTrustSender={(email)=>addPolicy("trustedSenders",email)} onReleaseSender={releaseSender} focusMessageId={focusMessageId} onFolderChange={next=>selectAccountFolder(activeAccount?.id??"__all__",next)} onAccountFolderChange={selectAccountFolder} onCompose={startNewMessage} onNewMeeting={()=>startMeeting()} onOpenPeople={()=>{setSearch("");setSection("people");}} onAdd={()=>setAccountOpen(true)} onRefresh={()=>void syncNow()} onRefreshAll={()=>void syncNow(true)} onMessageAction={applyMessageAction} syncing={syncState==="syncing"} settings={{...settings,mailPageSize:settings.memorySaverEnabled?25:(settings.mailPageSize??50)}}/>} 
+        {section==="mail"&&<MailView accounts={profileAccounts} messages={filtered} unfilteredMessages={scoped} activeAccount={activeAccount} folders={mailFolders} folder={selectedFolder} localDrafts={localDrafts} categories={categories} savedSearches={savedSearches} onOpenDraft={openDraft} onComposeFromMessage={composeFromMessage} onForwardAsAttachment={(message)=>void forwardAsAttachment(message)} onComposeWithAttachments={(message)=>void composeWithAttachments(message)} onResendMessage={(message)=>void resendMessage(message)} onRedirectMessage={(message)=>void redirectMessage(message)} onRecallMessage={(message)=>void recallMessage(message)} onCreateTaskFromMessage={(message)=>void createTaskFromMessage(message)} onCreateEventFromMessage={(message)=>void createEventFromMessage(message)} onImportEml={activeAccount?()=>void importEml():undefined} onExportEml={(message)=>void exportEml(message)} onCreateCategory={()=>void createCategory()} onEditCategory={(category)=>void editCategory(category)} onDeleteCategory={(category)=>void deleteCategory(category)} onToggleCategory={(message,category)=>void toggleMessageCategory(message,category)} onToggleCategoryFavorite={(category)=>void toggleCategoryFavorite(category)} onUseSavedSearch={(item)=>setSearch(item.query)} onDeleteSavedSearch={(item)=>void deleteSavedSearch(item)} onCreateFolder={activeAccount?()=>void createCustomFolder():undefined} onCreateSubfolder={activeAccount?(folder)=>void createCustomFolder(folder):undefined} onRenameFolder={activeAccount?(folder)=>void renameCustomFolder(folder):undefined} onDeleteFolder={activeAccount?(folder)=>void deleteCustomFolder(folder):undefined} onMoveToFolder={activeAccount?(message,folder)=>void moveToFolder(message,folder):undefined} onCopyToFolder={activeAccount?(message,folder)=>void copyToFolder(message,folder):undefined} onMoveToAccount={(message,targetAccountId)=>void moveMessageAcrossAccounts(message,targetAccountId)} onToggleFolderFavorite={activeAccount?(folder)=>void toggleFolderFavorite(folder):undefined} onReorderFolder={activeAccount?(folder,direction)=>reorderFolder(folder,direction):undefined} onUpdateMetadata={(message,metadata)=>void updateMessageMetadata(message,metadata)} onIgnoreConversation={(message)=>void ignoreConversation(message)} onSetSenderCleanup={setSenderCleanup} onAllowRemoteContent={(sender)=>setSettings((current)=>({...current,remoteContentAllowedSenders:[...new Set([...(current.remoteContentAllowedSenders??[]),sender.toLocaleLowerCase("pt-BR")])]}))} onBlockSender={(email)=>addPolicy("blockedSenders",email)} onTrustSender={(email)=>addPolicy("trustedSenders",email)} onReleaseSender={releaseSender} focusMessageId={focusMessageId} onFolderChange={next=>selectAccountFolder(activeAccount?.id??"__all__",next)} onAccountFolderChange={selectAccountFolder} onCompose={startNewMessage} onNewMeeting={()=>startMeeting()} onOpenPeople={()=>{setSearch("");setSection("people");}} onAdd={()=>setAccountOpen(true)} onRefresh={()=>void syncNow()} onRefreshAll={()=>void syncNow(true)} onMessageAction={applyMessageAction} syncing={receiveCount>0} settings={{...settings,mailPageSize:settings.memorySaverEnabled?25:(settings.mailPageSize??50)}}/>} 
         {section==="calendar"&&<PersistentCalendarView accounts={profileAccounts} settings={settings} initialMeeting={meetingDraft} onMeetingOpened={()=>setMeetingDraft(null)}/>} 
         {section==="people"&&<PersistentPeopleView query={search} accounts={profileAccounts}/>}
         {section==="tasks"&&<PersistentTasksView onOpenRelatedMessage={(messageId)=>void openRelatedMessage(messageId)}/>} 

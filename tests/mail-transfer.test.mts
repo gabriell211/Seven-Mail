@@ -30,7 +30,7 @@ test("transfer progress lives in a single status menu, not transient sending pop
  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
  assert.ok(app.includes('className="mail-transfer-status"'));
  assert.ok(!app.includes('className={"send-feedback "'));
- assert.ok(app.includes("scheduledSyncRunning.current"));
+ assert.ok(app.includes("requestMailboxRef.current"));
  assert.ok(!app.includes("const poll=async()=>"));
  assert.ok(app.includes("subscribeOutbox(event=>"));
 });

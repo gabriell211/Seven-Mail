@@ -564,6 +564,19 @@ fn missing_uid_batch(
     // drain the oldest missing UIDs so newer arrivals cannot starve the backlog.
     if cached.is_empty() && missing.len() > limit {
         missing = missing.split_off(missing.len() - limit);
+    } else if let Some(highest) = cached.iter().max().copied() {
+        // Reserve up to half the batch for new arrivals while draining old gaps.
+        // With a one-item batch, prefer the newest-generation arrival.
+        let split = missing.partition_point(|uid| *uid <= highest);
+        let recent = missing.split_off(split);
+        let recent_count = if missing.is_empty() { limit.min(recent.len()) } else { limit.div_ceil(2).min(recent.len()) };
+        let old_count = (limit - recent_count).min(missing.len());
+        missing.truncate(old_count);
+        let remaining = limit.saturating_sub(missing.len());
+        // Prioritize recent items in processing order without losing old gaps.
+        let mut prioritized = recent.into_iter().take(remaining).collect::<Vec<_>>();
+        prioritized.extend(missing);
+        missing = prioritized;
     } else {
         missing.truncate(limit);
     }
@@ -971,6 +984,13 @@ mod uid_batch_tests {
         cached.extend(missing_uid_batch(&remote, &cached, 200));
         cached.extend(missing_uid_batch(&remote, &cached, 200));
         assert_eq!(cached.into_iter().collect::<HashSet<_>>(), remote);
+    }
+
+    #[test]
+    fn new_arrivals_do_not_wait_behind_historical_backfill() {
+        let remote: HashSet<u32> = (1..=100).collect();
+        let batch = missing_uid_batch(&remote, &[95, 96, 97], 6);
+        assert_eq!(batch, vec![98, 99, 100, 1, 2, 3]);
     }
 
     #[test]
