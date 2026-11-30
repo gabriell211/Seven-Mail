@@ -1441,6 +1441,8 @@ function UnlockedApp() {
     update();media.addEventListener("change",update);
     return()=>media.removeEventListener("change",update);
   },[]);
+  const latestSettings=useRef(settings);
+  latestSettings.current=settings;
   const effectiveTheme=resolveTheme(settings.theme,systemDark);
   useEffect(()=>{applyTheme(effectiveTheme,systemDark);},[effectiveTheme,systemDark]);
   const toggleTheme=()=>setSettings(current=>({...current,theme:nextTheme(current.theme,systemDark)}));
@@ -3039,8 +3041,11 @@ function UnlockedApp() {
           if(before.length===0){
             await bridge.syncFolder(account.id,"INBOX","Caixa de entrada",10);
             if(!disposed){
-              const initial=await bridge.listCachedMessages(unified?undefined:account.id);
-              if(!disposed&&(unified||activeAccount?.id===account.id)) setMessages(initial);
+              const scope=currentMailbox.current;
+              if(scope.unified||scope.accountId===account.id){
+                const initial=await bridge.listCachedMessages(scope.unified?undefined:account.id);
+                if(!disposed&&currentMailbox.current.unified===scope.unified&&currentMailbox.current.accountId===scope.accountId)setMessages(initial);
+              }
             }
           }
           await bridge.syncFolder(account.id,"INBOX","Caixa de entrada",before.length===0?limit-10:limit);
@@ -3053,7 +3058,7 @@ function UnlockedApp() {
             ? []
             : after.filter((message)=>message.folder==="Caixa de entrada"&&!known.has(message.id));
 
-          if (!disposed && activeAccount?.id===account.id) {
+          if (!disposed && !currentMailbox.current.unified && currentMailbox.current.accountId===account.id) {
             setMessages(after);
           }
           await applyFreshAutomations(fresh,account);
@@ -3061,7 +3066,7 @@ function UnlockedApp() {
             syncDavForAccount(account),
             syncLdapForAccount(account).catch(()=>undefined),
           ]);
-          if (fresh.length>0 && settings.notificationsEnabled && !notificationsMutedNow(settings)) {
+          if (!disposed && fresh.length>0 && latestSettings.current.notificationsEnabled && !notificationsMutedNow(latestSettings.current)) {
             void surfaceNewMessages(fresh);
           }
           void pushCloudMessages(after).catch(() => undefined);
@@ -3070,9 +3075,9 @@ function UnlockedApp() {
         }
       });
 
-      if (!disposed && unified) {
-        const unifiedMessages = await bridge.listCachedMessages().catch(() => [] as MailMessage[]);
-        if (!disposed) setMessages(unifiedMessages);
+      if (!disposed && currentMailbox.current.unified) {
+        const unifiedMessages = await bridge.listCachedMessages().catch(() => null);
+        if (!disposed && currentMailbox.current.unified && unifiedMessages) setMessages(unifiedMessages);
       }
       if(disposed) return;
       if(errors.length){
@@ -3104,7 +3109,7 @@ function UnlockedApp() {
       window.removeEventListener("online",online);
       window.removeEventListener("offline",offline);
     };
-  },[profileAccounts,activeAccount?.id,unified,settings.notificationsEnabled,settings.syncIntervalMinutes,settings.batterySaverEnabled,settings.memorySaverEnabled,settings.maxConcurrentSyncs]);
+  },[profileAccounts,settings.syncIntervalMinutes,settings.batterySaverEnabled,settings.memorySaverEnabled,settings.maxConcurrentSyncs]);
 
   useEffect(()=>{
     if(!bootReady||settings.autoUpdateEnabled===false||!runtime||runtime.platform==="browser") return;
@@ -3168,9 +3173,12 @@ function UnlockedApp() {
             await applySenderPolicies(fresh);
             await executeRules(fresh);
             await applyFreshAutomations(fresh,account);
-            if(activeAccount?.id===account.id) setMessages(after);
-            if(unified) setMessages(await bridge.listCachedMessages());
-            if(fresh.length>0&&settings.notificationsEnabled&&!notificationsMutedNow(settings)){
+            if(disposed)return;
+            const scope=currentMailbox.current;
+            if(!scope.unified&&scope.accountId===account.id)setMessages(after);
+            if(scope.unified){const all=await bridge.listCachedMessages();if(!disposed&&currentMailbox.current.unified)setMessages(all);}
+            if(disposed)return;
+            if(fresh.length>0&&latestSettings.current.notificationsEnabled&&!notificationsMutedNow(latestSettings.current)){
               void surfaceNewMessages(fresh);
             }
             void pushCloudMessages(after).catch(()=>undefined);
@@ -3194,9 +3202,6 @@ function UnlockedApp() {
   },[
     bootReady,
     profileAccounts,
-    activeAccount?.id,
-    unified,
-    settings.notificationsEnabled,
     settings.memorySaverEnabled,
     settings.mailPageSize,
   ]);
@@ -3425,7 +3430,7 @@ function UnlockedApp() {
     notificationTimer.current=window.setTimeout(async()=>{
       notificationTimer.current=undefined;
       const visible=notificationBatch.current.splice(0);
-      if(!visible.length||!settings.notificationsEnabled||notificationsMutedNow(settings))return;
+      if(!visible.length||!latestSettings.current.notificationsEnabled||notificationsMutedNow(latestSettings.current))return;
       nextNotificationAt.current=Date.now()+30_000;
       if(await notifyNewMessages(visible))return;
       // Only one in-app summary when the OS notification cannot be submitted.
@@ -3511,7 +3516,7 @@ function UnlockedApp() {
       const policyApplied = await bridge.listCachedMessages(unified ? undefined : activeAccount?.id);
       await executeRules(policyApplied.filter((message)=>message.folder==="Caixa de entrada"));
       const refreshed = await bridge.listCachedMessages(unified ? undefined : activeAccount?.id);
-      setMessages(refreshed);
+      if(currentMailbox.current.unified===unified&&currentMailbox.current.accountId===activeAccount?.id)setMessages(refreshed);
       void pushCloudMessages(refreshed).catch(() => undefined);
       setLastSyncAt(Date.now());
       setSyncError(undefined);
@@ -3630,14 +3635,14 @@ function UnlockedApp() {
         <label className="search"><Icon name="search" size={17}/><input list="seven-mail-search-suggestions" value={search} onFocus={()=>setGlobalSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setGlobalSearchOpen(true);}} onKeyDown={e=>{if(e.key==="Enter"){commitSearchHistory();setGlobalSearchOpen(true);}else if(e.key==="Escape"){setGlobalSearchOpen(false);}}} placeholder="Pesquisar em todo o Seven Mail..."/><kbd>Ctrl K</kbd></label><datalist id="seven-mail-search-suggestions">{searchSuggestions.map((value)=><option value={value} key={value}/>)}</datalist>{section==="mail"&&search.trim()&&<button className="icon-button save-search-button" title="Salvar pesquisa" aria-label="Salvar pesquisa" onClick={()=>void saveCurrentSearch()}><Icon name="star" size={17}/></button>}
         {lockConfigured&&<div className="top-actions">{lockConfigured&&<button className="icon-button" title="Bloquear agora" onClick={()=>void lockNativeApp().catch((error)=>window.alert(String(error)))}><Icon name="lock" size={17}/></button>}</div>}
         <details className="mail-transfer-status">
-          <summary title="Progresso de envio e recebimento" aria-label="Progresso de envio e recebimento"><Icon name={syncState==="error"||outboxSummary.failed||sendFeedback?.state==="error"?"shield":"refresh"} size={15}/><span>{syncState==="offline"?"Offline":syncState==="error"||outboxSummary.failed||outboxSummary.retry||sendFeedback?.state==="error"?"Atenção":outboxBusy||syncState==="syncing"?"Atualizando":outboxSummary.pending?"Na fila":profileAccounts.length?"Enviar/Receber":"Sem conta"}</span></summary>
+          <summary title="Progresso de envio e recebimento" aria-label="Progresso de envio e recebimento"><Icon name={syncState==="error"||outboxSummary.failed||sendFeedback?.state==="error"?"shield":"refresh"} size={15}/><span>{syncState==="offline"?"Offline":syncState==="error"||outboxSummary.failed||outboxSummary.retry||sendFeedback?.state==="error"?"Atenção":(outboxBusy&&(outboxSummary.pending+outboxSummary.retry>0))||syncState==="syncing"?"Atualizando":outboxSummary.pending?"Na fila":profileAccounts.length?"Enviar/Receber":"Sem conta"}</span></summary>
           <div className="mail-transfer-details">
             <b>Envio e recebimento</b>
             <small>{syncState==="syncing"?"Recebendo mensagens em segundo plano":syncState==="error"?"Falha na sincronização":syncState==="offline"?"Sem conexão":lastSyncAt?`Última sincronização: ${new Date(lastSyncAt).toLocaleString()}`:"Sincronização ainda não confirmada"}</small>
             {syncError&&<p className="transfer-error">{syncError}</p>}
             <small>{outboxBusy?"Enviando pela caixa de saída · ":""}{outboxSummary.pending} na fila · {outboxSummary.retry} em nova tentativa · {outboxSummary.failed} com falha</small>
             {outboxSummary.uncertain>0&&<p className="transfer-error">{outboxSummary.uncertain} envio(s) sem confirmação. Confira Enviados antes de reenviar.</p>}
-            {sendFeedback&&<div className="transfer-feedback-detail"><b>{sendFeedback.title}</b><small>{sendFeedback.detail}</small></div>}
+            {sendFeedback&&<div className="transfer-feedback-detail"><b>{sendFeedback.title}</b><small>{sendFeedback.detail}</small><button type="button" className="secondary" onClick={()=>setSendFeedback(null)}>Dispensar aviso</button></div>}
             <button type="button" className="secondary" disabled={manualSyncRunning.current||scheduledSyncRunning.current||!profileAccounts.length} onClick={()=>void syncNow(true)}><Icon name="refresh" size={14}/> Enviar/receber agora</button>
           </div>
         </details>
