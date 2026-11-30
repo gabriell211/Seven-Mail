@@ -31,6 +31,12 @@ test("transfer progress lives in a single status menu, not transient sending pop
  assert.ok(app.includes('className="mail-transfer-status"'));
  assert.ok(!app.includes('className={"send-feedback "'));
  assert.ok(app.includes("requestMailboxRef.current"));
- assert.ok(!app.includes("const poll=async()=>"));
+ // The active IMAP folder has its own fallback poll, but POP3 must use
+ // the common account scheduler, never a second protocol-specific timer.
+ assert.doesNotMatch(app,/profileAccounts\.filter\(\s*\(account\)\s*=>\s*account\.incomingProtocol==="pop3"/);
+ assert.match(app,/const poll=async\(accountId:string\)=>/);
+ assert.match(app,/activeAccount\.incomingProtocol==="pop3"\|\|activeAccount\.muted/);
+ assert.match(app,/return scheduleMailbox\(accountId,path,priority,async\(\)=>/);
+ assert.match(app,/timers\.set\(accountId,window\.setTimeout\(\(\)=>void poll\(accountId\),delay\)\)/);
  assert.ok(app.includes("subscribeOutbox(event=>"));
 });
