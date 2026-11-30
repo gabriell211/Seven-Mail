@@ -188,22 +188,6 @@ function shortcutMatches(event:KeyboardEvent,binding:string|undefined):boolean {
     && event.shiftKey===parts.includes("shift");
 }
 
-async function forEachConcurrent<T>(
-  items:T[],
-  limit:number,
-  worker:(item:T)=>Promise<void>,
-):Promise<void>{
-  const queue=[...items];
-  const count=Math.max(1,Math.min(limit||1,queue.length||1));
-  await Promise.all(Array.from({length:count},async()=>{
-    while(queue.length){
-      const item=queue.shift();
-      if(item===undefined) return;
-      await worker(item);
-    }
-  }));
-}
-
 function notificationsMutedNow(settings: AppSettings): boolean {
   if(!settings.quietHoursEnabled) return false;
   const start=settings.quietHoursStart??"22:00";
@@ -1425,6 +1409,8 @@ function UnlockedApp() {
   const manualSyncRunning=useRef(false);
 
   const mailboxFailures=useRef(new Map<string,{accountId:string;detail:string}>());
+  const confirmedReceives=useRef(new Set<string>());
+  const folderRotation=useRef(new Map<string,{folders:MailFolder[];loadedAt:number;index:number}>());
   const activeReceives=useRef(0);
   const [receiveCount,setReceiveCount]=useState(0);
   const auxiliarySync=useRef(new Map<string,number>());
@@ -3018,7 +3004,7 @@ function UnlockedApp() {
     const allowed=new Set(latestAccounts.current.filter(account=>!account.muted).map(account=>account.id));
     const errors=[...mailboxFailures.current.values()].filter(item=>allowed.has(item.accountId));
     setSyncError(!navigator.onLine?"Sem conexão com a internet.":errors.length?errors.map(item=>item.detail).join(" · "):undefined);
-    setSyncState(!navigator.onLine?"offline":errors.length?"error":activeReceives.current?"syncing":allowed.size?"synced":"unknown");
+    setSyncState(!navigator.onLine?"offline":errors.length?"error":activeReceives.current?"syncing":[...allowed].some(id=>confirmedReceives.current.has(id))?"synced":"unknown");
   }
 
   function syncAuxiliary(account:AccountProfile) {
@@ -3050,6 +3036,14 @@ function UnlockedApp() {
         const batchLimit=initial?Math.min(10,limit):limit;
         const imported=await bridge.syncFolder(accountId,path,label,batchLimit);
         let after=await bridge.listCachedMessages(accountId);
+        // Display downloaded mail before running automation and ancillary work.
+        const showSnapshot=(snapshot:MailMessage[])=>{
+          if(!latestAccounts.current.some(item=>item.id===accountId&&!item.muted))return;
+          const scope=currentMailbox.current;
+          if(scope.unified)setMessages(current=>replaceAccountSnapshot(current,accountId,snapshot));
+          else if(scope.accountId===accountId)setMessages(snapshot);
+        };
+        if(imported>0)showSnapshot(after);
         if(inbox){
           await applySenderPolicies(after);
           const policyApplied=await bridge.listCachedMessages(accountId);
@@ -3059,15 +3053,15 @@ function UnlockedApp() {
           // Historical imports are not live arrivals and must not trigger automatic replies.
           const recent=recentNotificationMessages(fresh,Date.now());
           await applyFreshAutomations(recent,account);
+          if(recent.length)after=await bridge.listCachedMessages(accountId);
           if(recent.length&&latestSettings.current.notificationsEnabled&&!notificationsMutedNow(latestSettings.current))surfaceNewMessages(recent);
           syncAuxiliary(account);
         }
         if(!latestAccounts.current.some(item=>item.id===accountId&&!item.muted))return imported;
-        const scope=currentMailbox.current;
-        if(scope.unified)setMessages(current=>replaceAccountSnapshot(current,accountId,after));
-        else if(scope.accountId===accountId)setMessages(after);
+        showSnapshot(after);
         void pushCloudMessages(after).catch(()=>undefined);
         mailboxFailures.current.delete(key);
+        confirmedReceives.current.add(accountId);
         setLastSyncAt(Date.now());
         return initial&&imported===batchLimit?limit:imported;
       }catch(reason){
@@ -3082,6 +3076,20 @@ function UnlockedApp() {
   }
   const requestMailboxRef=useRef(requestMailbox);
   requestMailboxRef.current=requestMailbox;
+
+  async function nextBackgroundFolder(account:AccountProfile):Promise<MailFolder|undefined>{
+    if(account.incomingProtocol==="pop3")return undefined;
+    let state=folderRotation.current.get(account.id);
+    if(!state||Date.now()-state.loadedAt>15*60_000){
+      const folders=await bridge.listFolders(account.id);
+      state={folders:folders.filter(item=>item.path.toUpperCase()!=="INBOX"),loadedAt:Date.now(),index:state?.index??0};
+      folderRotation.current.set(account.id,state);
+    }
+    if(!state.folders.length)return undefined;
+    const folder=state.folders[state.index%state.folders.length];
+    state.index=(state.index+1)%state.folders.length;
+    return folder;
+  }
 
   useEffect(()=>{
     if(!bootReady||launchMessageId)return;
@@ -3102,6 +3110,13 @@ function UnlockedApp() {
         if(navigator.onLine){
           count=await requestMailboxRef.current(accountId,"INBOX","Caixa de entrada",currentMailbox.current.accountId===accountId?1:0);
           failures.set(accountId,0);
+          const prefs=latestSettings.current;
+          const limit=prefs.memorySaverEnabled?25:(prefs.mailPageSize??50);
+          // Rotate other folders only after inbox catch-up; never fan out every folder at once.
+          if(!disposed&&count<limit&&!prefs.batterySaverEnabled){
+            const folder=await nextBackgroundFolder(account).catch(()=>undefined);
+            if(!disposed&&folder)await requestMailboxRef.current(accountId,folder.path,folder.name,0).catch(()=>undefined);
+          }
         }
       }catch{failures.set(accountId,(failures.get(accountId)??0)+1);}
       finally{
@@ -3127,7 +3142,7 @@ function UnlockedApp() {
     window.addEventListener("online",online);
     window.addEventListener("offline",offline);
     return()=>{disposed=true;for(const timer of timers.values())window.clearTimeout(timer);window.removeEventListener("online",online);window.removeEventListener("offline",offline);};
-  },[bootReady,profileAccounts,launchMessageId]);
+  },[bootReady,profileAccounts,launchMessageId,settings.syncIntervalMinutes,settings.batterySaverEnabled]);
 
   useEffect(()=>{
     if(!bootReady||settings.autoUpdateEnabled===false||!runtime||runtime.platform==="browser") return;
@@ -3197,6 +3212,13 @@ function UnlockedApp() {
     if(!bootReady||launchMessageId||!activeAccount||unified||activeAccount.incomingProtocol==="pop3"||activeAccount.muted||selectedFolder.path.toUpperCase()==="INBOX")return;
     let disposed=false;
     const accountId=activeAccount.id,path=selectedFolder.path,label=selectedFolder.name;
+    let timer:number|undefined;
+    const poll=async()=>{
+      if(disposed)return;
+      if(navigator.onLine)await requestMailboxRef.current(accountId,path,label,2).catch(()=>undefined);
+      if(!disposed)timer=window.setTimeout(()=>void poll(),Math.max(60_000,latestSettings.current.syncIntervalMinutes*60_000));
+    };
+    void poll();
     const sleep=(ms:number)=>new Promise<void>(resolve=>window.setTimeout(resolve,ms));
     void (async()=>{
       let failures=0;
@@ -3211,7 +3233,7 @@ function UnlockedApp() {
         }catch{failures++;await sleep(Math.min(60_000,2500*2**Math.min(failures-1,5)));}
       }
     })();
-    return()=>{disposed=true;};
+    return()=>{disposed=true;if(timer!==undefined)window.clearTimeout(timer);};
   },[bootReady,launchMessageId,activeAccount?.id,activeAccount?.incomingProtocol,activeAccount?.muted,unified,selectedFolder.path,selectedFolder.name]);
 
   useEffect(()=>{

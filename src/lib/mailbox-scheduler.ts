@@ -12,9 +12,8 @@ export function createMailboxScheduler<T>(concurrency:()=>number) {
       if(!next)return;
       running.add(next.account);
       active++;
-      void Promise.resolve().then(next.work).then(next.resolve,next.reject).finally(()=>{
-        jobs.delete(next.key);running.delete(next.account);active--;drain();
-      });
+      const finish=()=>{jobs.delete(next.key);running.delete(next.account);active--;drain();};
+      void Promise.resolve().then(next.work).then(value=>{finish();next.resolve(value);},reason=>{finish();next.reject(reason);});
     }
   }
   return (account:string,path:string,priority:SyncPriority,work:()=>Promise<T>):Promise<T>=>{
