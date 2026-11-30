@@ -48,3 +48,5 @@ pstsmith = { path = "vendor/pstsmith", version = "=0.1.0", default-features = fa
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+windows = { version = "=0.61.3", features = ["Data_Xml_Dom", "UI_Notifications"] }

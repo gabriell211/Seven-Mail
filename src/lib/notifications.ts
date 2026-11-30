@@ -1,16 +1,24 @@
 import {invoke} from "@tauri-apps/api/core";
-import type {CalendarEvent,MailMessage,TaskItem} from "../types";
-import {notificationPayloads} from "./notification-policy";
+import type {CalendarEvent,ContactItem,MailMessage,TaskItem} from "../types";
+import {bridge} from "./bridge";
+import {mailToastPayload,contactAvatar} from "./mail-toast";
+
 
 // Native submission is not proof of display: the OS can suppress a toast.
 async function submit(title:string,body:string):Promise<boolean>{
  try{await invoke("show_native_notification",{title,body});return true;}catch{return false;}
 }
 export async function notifyNewMessages(messages:MailMessage[]):Promise<boolean>{
- const payloads=notificationPayloads(messages);
- if(!payloads.length)return false;
- const item=payloads[0];
- return submit(item.title,item.body);
+ const payload=mailToastPayload(messages);
+ if(!payload)return false;
+ if(payload.accountId&&payload.messageId){
+   const message=messages.find(item=>item.accountId===payload.accountId&&item.id===payload.messageId);
+   if(message){
+     const contacts=await bridge.listWorkspace<ContactItem>("contact").catch(()=>[]);
+     payload.avatarDataUrl=contactAvatar(message,contacts.map(item=>item.payload));
+   }
+ }
+ try{await invoke("show_mail_notification",{payload});return true;}catch{return false;}
 }
 export async function notifyTaskReminder(task:TaskItem):Promise<boolean>{
  const date=task.dueAt?new Date(task.dueAt):null;

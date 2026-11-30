@@ -4600,6 +4600,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "uuid",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
  "zip",
 ]

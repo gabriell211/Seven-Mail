@@ -40,6 +40,7 @@ import { QuickNotificationStack } from "./components/QuickNotificationStack";
 import { UpdateBanner, type UpdateInfo } from "./components/UpdateBanner";
 import { Composer, type ComposeDraft, type QueuedSendInfo } from "./components/Composer";
 import { notifyCalendarReminder, notifyNewMessages, notifyTaskReminder } from "./lib/notifications";
+import { parseMailToastLink } from "./lib/mail-toast";
 import { freshNotificationMessages, recentNotificationMessages } from "./lib/notification-policy";
 import { pullCloudAccounts, pullCloudMessages, pushCloudAccount, pushCloudAccounts, pushCloudDocument, pushCloudMessage, pushCloudMessages } from "./lib/neon";
 import { syncWorkspaceCollection } from "./lib/workspace-sync";
@@ -2400,6 +2401,26 @@ function UnlockedApp() {
     const request=value.trim();
     if(!request) return;
 
+    if(/^seven-mail:\/\/notification\//i.test(request)){
+      const target=parseMailToastLink(request);
+      if(!target)return;
+      if(target.kind==="inbox"){
+        selectAccountFolder("__all__",FALLBACK_FOLDERS[0]);
+        return;
+      }
+      if(!latestAccounts.current.some(account=>account.id===target.accountId))return;
+      const cached=await bridge.listCachedMessages(target.accountId);
+      const matches=cached.filter(message=>message.accountId===target.accountId&&message.id===target.messageId);
+      if(matches.length!==1)return;
+      const message=matches[0];
+      const folders=await bridge.listFolders(message.accountId).catch(()=>[] as MailFolder[]);
+      if(!latestAccounts.current.some(account=>account.id===target.accountId))return;
+      const folder=folders.find(item=>item.path===message.remoteFolder||item.name===message.folder)??FALLBACK_FOLDERS[0];
+      selectAccountFolder(message.accountId,folder);
+      setFocusMessageId(message.id);
+      return;
+    }
+
     if(/^seven-mail:\/\/oauth\/callback/i.test(request)){
       const url=new URL(request);
       const error=url.searchParams.get("error");
@@ -2563,8 +2584,10 @@ function UnlockedApp() {
   }
 
 
+  const externalOpenRef=useRef(handleExternalOpen);
+  externalOpenRef.current=handleExternalOpen;
   useEffect(()=>{
-    if(!bootState.accounts || externalOpenInitialized.current) return;
+    if(!bootReady || launchMessageId || externalOpenInitialized.current) return;
     externalOpenInitialized.current=true;
     let disposed=false;
     let unlistenDesktop:(()=>void)|undefined;
@@ -2574,24 +2597,24 @@ function UnlockedApp() {
       const initial=await bridge.initialOpenRequests().catch(()=>[]);
       for(const request of initial){
         if(disposed) return;
-        await handleExternalOpen(request).catch(console.error);
+        await externalOpenRef.current(request).catch(console.error);
       }
 
       const current=await getCurrent().catch(()=>null);
       for(const request of current??[]){
         if(disposed) return;
-        await handleExternalOpen(request).catch(console.error);
+        await externalOpenRef.current(request).catch(console.error);
       }
 
       unlistenDesktop=await listen<string[]>("seven-mail:desktop-open",(event)=>{
         for(const request of event.payload){
-          void handleExternalOpen(request).catch(console.error);
+          void externalOpenRef.current(request).catch(console.error);
         }
       });
 
       unlistenDeep=await onOpenUrl((urls)=>{
         for(const request of urls){
-          void handleExternalOpen(request).catch(console.error);
+          void externalOpenRef.current(request).catch(console.error);
         }
       });
     };
@@ -2602,7 +2625,7 @@ function UnlockedApp() {
       unlistenDesktop?.();
       unlistenDeep?.();
     };
-  },[bootState.accounts]);
+  },[bootReady,launchMessageId]);
 
   useEffect(()=>{
     let disposed = false;
@@ -3412,6 +3435,7 @@ function UnlockedApp() {
       if(!visible.length||!latestSettings.current.notificationsEnabled||notificationsMutedNow(latestSettings.current))return;
       nextNotificationAt.current=Date.now()+30_000;
       if(await notifyNewMessages(visible))return;
+      if(runtime?.platform==="windows")return;
       // Only one in-app summary when the OS notification cannot be submitted.
       setQuickNotifications(visible);
       if(notificationClearTimer.current!==undefined)window.clearTimeout(notificationClearTimer.current);
