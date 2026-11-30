@@ -1756,7 +1756,7 @@ function UnlockedApp() {
       payload:updated,
     };
     await bridge.upsertWorkspace(document);
-    setCategories((current)=>current.map((item)=>messageKey(item)===messageKey(updated)?updated:item));
+    setCategories((current)=>current.map((item)=>item.id===updated.id?updated:item));
     void pushCloudDocument(document).catch(() => undefined);
 
     if (name !== category.name) {
@@ -1783,7 +1783,7 @@ function UnlockedApp() {
       payload:updated,
     };
     await bridge.upsertWorkspace(document);
-    setCategories((current)=>current.map((item)=>messageKey(item)===messageKey(updated)?updated:item));
+    setCategories((current)=>current.map((item)=>item.id===updated.id?updated:item));
     void pushCloudDocument(document).catch(()=>undefined);
   }
 
