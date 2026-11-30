@@ -19,6 +19,16 @@ const MAX_FILES=4,MAX_FILE_BYTES=5*1024*1024,MAX_MEDIA_BYTES=8*1024*1024,MAX_TEX
 const fileTypes:Record<string,string>={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",pdf:"application/pdf",txt:"text/plain",csv:"text/csv",md:"text/markdown",mp3:"audio/mp3",wav:"audio/wav",mp4:"video/mp4"};
 const fileAccept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.csv,.md,.mp3,.wav,.mp4";
 const imageAccept=".png,.jpg,.jpeg,.webp";
+// A single conversational input; explicit creative requests use the existing
+// provider endpoints, whose actual model/cota errors remain visible.
+export function naturalCreativeMode(text:string):CreativeMode{
+  const normalized=text.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+  if(/\b(e-?mail|mensagem|resposta|rascunho)\b/.test(normalized))return "chat";
+  if(/^(?:por favor,?\s*)?(?:crie|criar|gere|gerar|faca|fazer|edite|editar|desenhe|desenhar)\s+(?:(?:uma?|a|o|nova|novo)\s+){0,3}(?:imagem|foto|ilustracao|logo|logotipo)\b/.test(normalized))return "image";
+  if(/^(?:crie|criar|gere|gerar|faca|fazer|monte|prepare)\s+(?:(?:uma?|a|nova)\s+){0,3}assinatura\b/.test(normalized))return "signature";
+  if(/^(?:crie|criar|gere|gerar|faca|fazer|monte|prepare)\s+(?:(?:uma?|o|a|novo|nova)\s+){0,3}(?:documento|relatorio)\b/.test(normalized))return "document";
+  return "chat";
+}
 function fileMime(file:File):string|undefined{
   const ext=file.name.split(".").pop()?.toLowerCase()??"";
   return Object.prototype.hasOwnProperty.call(fileTypes,ext)?fileTypes[ext]:undefined;
@@ -47,8 +57,8 @@ function AttachmentPreview({item,onRemove,disabled}:{item:SelectedFile;onRemove:
   return <div className="gemini-attachment">{url&&<img src={url} alt="" loading="lazy"/>}<span><b>{item.file.name}</b><small>{Math.max(1,Math.ceil(item.file.size/1024))} KiB</small></span><button type="button" className="icon-button" title="Remover arquivo" aria-label={`Remover ${item.file.name}`} disabled={disabled} onClick={onRemove}><Icon name="x" size={15}/></button></div>;
 }
 export function GeminiMark(){return <img className="gemini-brand-mark" src="/providers/gemini.svg" width={21} height={21} alt="" aria-hidden="true"/>}
-export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOpen,onSaveSignature,onConnectionRequired,onChangeKey,preferencesRequest}:{accounts:AccountProfile[];initialAccountId?:string;onClose:()=>void;onDraft:(draft:ComposeDraft)=>void;composeOpen:boolean;onSaveSignature:(signature:SignatureItem)=>Promise<void>;onConnectionRequired:()=>void;onChangeKey:()=>void;preferencesRequest:number}){
-  const [accountId,setAccountId]=useState(initialAccountId??accounts[0]?.id??"");
+export function GeminiPanel({accounts,initialAccountId,selectedMessage,onClose,onDraft,composeOpen,onSaveSignature,onConnectionRequired,onChangeKey,preferencesRequest}:{accounts:AccountProfile[];initialAccountId?:string;selectedMessage?:MailMessage;onClose:()=>void;onDraft:(draft:ComposeDraft)=>void;composeOpen:boolean;onSaveSignature:(signature:SignatureItem)=>Promise<void>;onConnectionRequired:()=>void;onChangeKey:()=>void;preferencesRequest:number}){
+  const [accountId,setAccountId]=useState(initialAccountId??"");
   const grantRef=useRef<Grant|null>(null);
   const alive=useRef(true);
   const [messages,setMessages]=useState<MailMessage[]>([]);
@@ -133,7 +143,7 @@ export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOp
       next.push({id:crypto.randomUUID(),file,mimeType});total+=file.size;
     }
     setError("");setFiles(next);
-    if(!files.length)changeContext(false);
+    // Explicitly attached files may complement the authorized mail context.
   }
   async function revoke(){
     const token=grantRef.current?.token;
@@ -170,9 +180,11 @@ export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOp
     const text=question.trim()||(files.length?"Analise os arquivos anexados.":"");
     if(!text||busy||requestActive.current||!account||!configured)return;
     const id=account.id;
-    if(creativeMode==="chat"&&replyMode&&!messageId){setError("Selecione o e-mail para responder.");return;}
+    const mode=naturalCreativeMode(text);
+    const selectedId=messageId||(selectedMessage?.accountId===id?selectedMessage.id:"");
+    if(mode==="chat"&&replyMode&&!selectedId){setError("Selecione o e-mail para responder.");return;}
     requestActive.current=true;
-    setBusy(true);setStreaming(creativeMode==="chat");setPartial("");setError("");setAnswer(null);setCreativeResult(null);setQuestion("");
+    setBusy(true);setStreaming(mode==="chat");setCreativeMode(mode);setPartial("");setError("");setAnswer(null);setCreativeResult(null);setQuestion("");
     const prior=history.slice(-6).map(turn=>({...turn,text:Array.from(turn.text).slice(0,1200).join("")}));
     const displayText=files.length?`${text}\nArquivos: ${files.map(item=>item.file.name).join(", ")}`:text;
     setHistory(value=>[...value,{role:"user",text:displayText}]);
@@ -186,14 +198,14 @@ export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOp
         current={token,accountId:id};grantRef.current=current;
       }
       const sessionToken=current.token;
-      if(creativeMode!=="chat"){
-        const result=await invoke<CreativeResult>("gemini_create",{token:sessionToken,accountId:id,mode:creativeMode,question:text,files:payloadFiles});
+      if(mode!=="chat"){
+        const result=await invoke<CreativeResult>("gemini_create",{token:sessionToken,accountId:id,mode,question:text,files:payloadFiles});
         if(!alive.current||!requestActive.current||grantRef.current?.token!==sessionToken)return;
         setCreativeResult(result);setHistory(value=>[...value,{role:"assistant",text:result.text||"Imagem criada."}]);setFiles([]);return;
       }
       const onDelta=new Channel<string>();
       onDelta.onmessage=delta=>{if(alive.current&&requestActive.current&&grantRef.current?.token===sessionToken)setPartial(value=>value+delta);};
-      const result=await invoke<Answer>("gemini_ask",{token:sessionToken,accountId:current.accountId,question:text,history:prior,messageId:includeMail?(messageId||null):null,draftReply:includeMail&&replyMode,includeMail,files:payloadFiles,onDelta});
+      const result=await invoke<Answer>("gemini_ask",{token:sessionToken,accountId:current.accountId,question:text,history:prior,messageId:includeMail?(selectedId||null):null,draftReply:includeMail&&replyMode,includeMail,files:payloadFiles,onDelta});
       if(!alive.current||!requestActive.current||grantRef.current?.token!==sessionToken)return;
       setHistory(value=>[...value,{role:"assistant",text:result.answer}]);
       setAnswer(result);setFiles([]);
@@ -209,13 +221,15 @@ export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOp
   async function approve(){
     const current=grantRef.current,proposal=answer?.proposalId,preview=answer?.draft;
     if(!current||!proposal||!preview||!account||busy||composeOpen||preview.accountId!==accountId)return;
-    if(!window.confirm(`Criar um rascunho para ${preview.to} usando a conta ${account?.email}? O e-mail não será enviado.`))return;
+    if(!window.confirm(`Criar um rascunho para ${preview.to||"destinatário a informar"} usando a conta ${account?.email}? O e-mail não será enviado.`))return;
     setBusy(true);setError("");
     try{
       const approved=await invoke<Draft>("gemini_approve_draft",{token:current.token,accountId:current.accountId,proposalId:proposal});
       if(!alive.current||grantRef.current?.token!==current.token)return;
       setAnswer(null);
-      onDraft({...approved,cc:"",bcc:"",bodyHtml:"",mode:"plain",attachments:[]});
+      // React escapes text; the full rich composer supports attachments and inline images.
+      const node=document.createElement("div");node.textContent=approved.bodyText;
+      onDraft({...approved,cc:"",bcc:"",bodyHtml:node.innerHTML.replace(/\n/g,"<br>"),mode:"rich",attachments:[]});
     }catch(reason){if(alive.current)setError(String(reason));}
     finally{if(alive.current)setBusy(false);}
   }
@@ -235,18 +249,18 @@ export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOp
         <div className="gemini-settings-card"><h4>Modelo avançado</h4><p>Credencial armazenada no cofre do sistema. Não use dados sensíveis em projetos não autorizados.</p><label className="gemini-label">Modelo<input list="gemini-model-catalog" value={model} disabled={busy||loadingConfig} onChange={e=>{setModel(e.target.value);setModelStatus("");}} maxLength={100}/></label><datalist id="gemini-model-catalog">{models.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</datalist><div><button type="button" className="secondary" disabled={busy||loadingConfig||!configured} onClick={()=>void loadModels()}>Atualizar lista de modelos</button>{configured&&<button type="button" className="primary" disabled={busy||loadingConfig||!model.trim()||model.trim()===selectedModel} onClick={()=>void saveModel()}>Salvar modelo</button>}</div>{modelStatus&&<small role="status">{modelStatus}</small>}<button type="button" className="secondary" disabled={busy} onClick={()=>void disconnect()}>Desconectar</button></div>
         {configured&&<div className="gemini-settings-card"><h4>Contexto de e-mail</h4><label className="gemini-label">Conta de e-mail<select value={accountId} disabled={busy} onChange={e=>{void revoke();setAccountId(e.target.value);}}><option value="">Selecione uma conta</option>{accounts.map(item=><option key={item.id} value={item.id}>{item.email}</option>)}</select></label>{readable&&<><label className="gemini-check"><input type="checkbox" checked={includeMail} disabled={busy} onChange={e=>changeContext(e.target.checked)}/> Incluir contexto de e-mails</label>
         {includeMail&&<><label className="gemini-label">Buscar e-mail no cache<input value={search} disabled={busy} onChange={e=>{setSearch(e.target.value);setMessageId("");setAnswer(null);}} placeholder="Assunto, remetente ou texto"/></label>
-        <label className="gemini-label">Contexto<select disabled={busy} value={messageId} onChange={e=>{setMessageId(e.target.value);setAnswer(null);}}><option value="">Até 20 e-mails recentes da conta</option>{matchingMessages.slice(0,100).map(item=><option key={item.id} value={item.id}>{item.subject||"(sem assunto)"}</option>)}</select></label></>}<label className="gemini-check"><input type="checkbox" checked={replyMode} disabled={!readable||busy||!includeMail} onChange={e=>setReplyMode(e.target.checked)}/> Preparar resposta para aprovação</label></>}</div>}
+        <label className="gemini-label">Contexto<select disabled={busy} value={messageId} onChange={e=>{setMessageId(e.target.value);setAnswer(null);}}><option value="">Busca automática por relevância na conta</option>{matchingMessages.slice(0,100).map(item=><option key={item.id} value={item.id}>{item.subject||"(sem assunto)"}</option>)}</select></label></>}<label className="gemini-check"><input type="checkbox" checked={replyMode} disabled={!readable||busy||!includeMail} onChange={e=>setReplyMode(e.target.checked)}/> Preparar resposta para aprovação</label></>}</div>}
         {error&&<div role="alert" className="gemini-error">{error}</div>}
       </section>:<>
 
       {!readable?<div className="gemini-welcome"><GeminiMark/><h3>Seu assistente de e-mail</h3><p>{configured?"Selecione uma conta de e-mail nas configurações.":"Selecione uma conta de e-mail nas configurações."}</p>{<button type="button" className="secondary gemini-welcome-setup" disabled={busy} onClick={openSettings}><Icon name="settings" size={16}/> Configurar Gemini</button>}</div>:<>
-        <div className="gemini-permission gemini-compact-context"><Icon name="shield" size={14}/><span>{includeMail?`Contexto: ${account?.email}`:"Contexto de e-mail desativado"} · somente leitura</span></div>
+        <div className="gemini-permission gemini-compact-context" title="Somente a conta indicada é consultada. Trechos relevantes e arquivos anexados são enviados à API Gemini."><Icon name="shield" size={14}/><span>{includeMail?`Contexto: ${account?.email}${selectedMessage?.accountId===accountId?" · e-mail selecionado":""}`:"Contexto de e-mail desativado"} · somente leitura</span></div>
         {!history.length&&!streaming&&<div className="gemini-empty-conversation"><GeminiMark/><h3>Como posso ajudar?</h3><p>Pergunte sobre seus e-mails ou arquivos.</p></div>}
 
-        <div className="gemini-history" aria-live="polite">{history.map((turn,index)=><div key={index} className={`gemini-turn ${turn.role}`}><b>{turn.role==="user"?"Você":"Gemini"}</b>{turn.role==="assistant"?<GeminiMarkdown text={turn.text}/>:<p>{turn.text}</p>}</div>)}{streaming&&<div className="gemini-turn assistant" aria-busy="true"><b>Gemini</b><GeminiMarkdown text={partial||"Consultando Gemini…"}/></div>}{busy&&!streaming&&<p role="status">Processando…</p>}</div>
+        <div className="gemini-history" aria-live="polite">{history.map((turn,index)=><div key={index} className={`gemini-turn ${turn.role}`}><b>{turn.role==="user"?"Você":"Gemini"}</b>{turn.role==="assistant"?<GeminiMarkdown text={turn.text}/>:<p>{turn.text}</p>}</div>)}{streaming&&<div className="gemini-turn assistant" aria-busy="true"><b>Gemini</b><GeminiMarkdown text={partial.includes("<<<SEVEN_DRAFT>>>")?"Preparando rascunho…":partial||"Consultando Gemini…"}/></div>}{busy&&!streaming&&<p role="status">Processando…</p>}</div>
         {creativeResult&&account&&<CreativePreview key={account.id+creativeMode} result={creativeResult} mode={creativeMode} accountId={account.id} email={account.email} onSaveSignature={onSaveSignature} busy={busy}/>}
-        {answer&&<small className="gemini-context-count">Contexto: {answer.messageCount} mensagem(ns) armazenada(s) localmente.</small>}
-        {answer?.proposalId&&answer.draft&&<div className="gemini-approval"><b><Icon name="shield" size={16}/> Autorização necessária</b><small>Conta: {account?.email}</small><small>Para: {answer.draft.to}</small><small>Assunto: {answer.draft.subject}</small><p>Nenhum e-mail será enviado.</p><div><button type="button" className="secondary" onClick={()=>setAnswer(null)}>Recusar</button><button type="button" className="primary" disabled={busy||composeOpen} onClick={()=>void approve()}>Criar rascunho</button></div></div>}
+        {answer&&<small className="gemini-context-count">Contexto enviado: {answer.messageCount} mensagem(ns) relevantes do cache desta conta.</small>}
+        {answer?.proposalId&&answer.draft&&<div className="gemini-approval"><b><Icon name="shield" size={16}/> Autorização necessária</b><small>Conta: {account?.email}</small><small>Para: {answer.draft.to||"Informe no compositor"}</small><small>Assunto: {answer.draft.subject}</small><p>Revise o texto, altere destinatários e inclua imagens ou anexos antes de enviar.</p><div><button type="button" className="secondary" onClick={()=>setAnswer(null)}>Recusar</button><button type="button" className="primary" disabled={busy||composeOpen} onClick={()=>void approve()}>Abrir rascunho</button></div></div>}
       </>}
       {error&&<div role="alert" className="gemini-error">{error}</div>}
       <div ref={bottom}/>
@@ -261,8 +275,7 @@ export function GeminiPanel({accounts,initialAccountId,onClose,onDraft,composeOp
           addFiles(images);
         }}/>
         {files.length>0&&<div className="gemini-attachments"><small>Arquivos serão enviados ao Google ao clicar em enviar.</small>{files.map(item=><AttachmentPreview key={item.id} item={item} disabled={busy} onRemove={()=>setFiles(value=>value.filter(file=>file.id!==item.id))}/>)}</div>}
-        <div className="gemini-creative-mode"><select aria-label="Modo Gemini" value={creativeMode} disabled={busy} onChange={e=>{setCreativeMode(e.target.value as CreativeMode);setCreativeResult(null);setError("");}}><option value="chat">Conversar</option><option value="image">Criar / editar imagem</option><option value="signature">Criar assinatura</option><option value="document">Criar documento</option></select>{creativeMode!=="chat"&&<small>Envia somente sua solicitação e anexos selecionados. Pode consumir cota paga.</small>}</div>
-        <textarea ref={input} aria-label="Pergunte ao Gemini" disabled={!readable||busy} value={question} maxLength={4000} rows={2} onChange={e=>setQuestion(e.target.value)} placeholder="Pergunte ao Gemini..." onPaste={e=>{const pasted=Array.from(e.clipboardData.files);if(pasted.length){e.preventDefault();addFiles(pasted);}}} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void ask();}}}/>
+        <textarea ref={input} aria-label="Pergunte ao Gemini" disabled={!readable||busy} value={question} maxLength={4000} rows={2} onChange={e=>setQuestion(e.target.value)} placeholder="Pergunte, escreva um e-mail ou peça uma imagem..." onPaste={e=>{const pasted=Array.from(e.clipboardData.files);if(pasted.length){e.preventDefault();addFiles(pasted);}}} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void ask();}}}/>
         <div className="gemini-composer-toolbar">
           <button type="button" className="icon-button gemini-composer-attach" title="Anexar arquivo · até 4 arquivos, 8 MiB no total" aria-label="Anexar arquivo" disabled={!readable||busy||files.length>=MAX_FILES} onClick={()=>fileInput.current?.click()}><Icon name="paperclip" size={17}/></button>
           <button type="button" className="icon-button gemini-composer-attach" title="Anexar imagem · PNG, JPEG ou WebP" aria-label="Anexar imagem" disabled={!readable||busy||files.length>=MAX_FILES} onClick={()=>imageInput.current?.click()}><Icon name="image" size={17}/></button>

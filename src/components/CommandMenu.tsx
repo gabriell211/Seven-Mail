@@ -1,6 +1,6 @@
 import { useEffect,useId,useRef,useState,type ReactNode } from "react";
-import { Icon } from "../icons";
-export function CommandMenu({label,className="",children}:{label:string;className?:string;children:ReactNode}){
+import { Icon, type IconName } from "../icons";
+export function CommandMenu({label,className="",children,triggerIcon="more"}:{label:string;className?:string;children:ReactNode;triggerIcon?:IconName}){
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -16,7 +16,7 @@ export function CommandMenu({label,className="",children}:{label:string;classNam
     return()=>{document.removeEventListener("pointerdown",outside,true);document.removeEventListener("keydown",escape,true);};
   },[open]);
   return <div className={`command-menu ${className}`} ref={root} onBlur={event=>{if(event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))setOpen(false);}}>
-    <button type="button" ref={trigger} className="command-menu-trigger" title={label} aria-label={label} aria-expanded={open} aria-controls={open?id:undefined} onClick={()=>setOpen(value=>!value)}><Icon name="more" size={20}/></button>
+    <button type="button" ref={trigger} className="command-menu-trigger" title={label} aria-label={label} aria-expanded={open} aria-controls={open?id:undefined} onClick={()=>setOpen(value=>!value)}><Icon name={triggerIcon} size={triggerIcon==="chevron"?14:20}/></button>
     {open&&<div id={id} className="command-menu-panel" ref={content} role="group" aria-label={label} onClick={event=>{if(event.target instanceof Element&&event.target.closest("button")){setOpen(false);trigger.current?.focus();}}}>{children}</div>}
   </div>;
 }

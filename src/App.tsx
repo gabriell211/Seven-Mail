@@ -24,6 +24,7 @@ import { ComposerAssetsPanel } from "./components/ComposerAssetsPanel";
 import { ProfilesPanel } from "./components/ProfilesPanel";
 import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { SafeMessageBody } from "./components/SafeMessageBody";
+import { ReceivedAttachments } from "./components/ReceivedAttachments";
 import { ReadingAssist } from "./components/ReadingAssist";
 import { VirtualList } from "./components/VirtualList";
 import { BrandLogo } from "./components/BrandLogo";
@@ -32,6 +33,7 @@ import { AccountSwitcher } from "./components/AccountSwitcher";
 import { CommandMenu } from "./components/CommandMenu";
 import { AccountFolderSection } from "./components/AccountFolderSection";
 import { countUnreadByFolder, isUnreadMessage, mailboxMessages, readExpandedMailboxes } from "./lib/mailbox-navigation";
+import { messageKey, findSelectedMessage, resolveMessageFocus, selectionAfterAction, type MessageFocus, type MessageIdentity } from "./lib/message-selection";
 import { ConnectionError } from "./components/ConnectionError";
 import { SettingsAbout } from "./components/SettingsAbout";
 import { LaunchScreen } from "./components/LaunchScreen";
@@ -483,14 +485,14 @@ function EmptyInbox({onAdd}:{onAdd:()=>void}) {
   </div>;
 }
 
-function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,folder,localDrafts,categories,savedSearches,onOpenDraft,onComposeFromMessage,onForwardAsAttachment,onComposeWithAttachments,onResendMessage,onRedirectMessage,onRecallMessage,onCreateTaskFromMessage,onCreateEventFromMessage,onImportEml,onExportEml,onCreateCategory,onEditCategory,onDeleteCategory,onToggleCategory,onToggleCategoryFavorite,onUseSavedSearch,onDeleteSavedSearch,onCreateFolder,onCreateSubfolder,onRenameFolder,onDeleteFolder,onMoveToFolder,onCopyToFolder,onMoveToAccount,onToggleFolderFavorite,onReorderFolder,onUpdateMetadata,onIgnoreConversation,onSetSenderCleanup,onAllowRemoteContent,onBlockSender,onTrustSender,onReleaseSender,focusMessageId,onFolderChange,onAccountFolderChange,onCompose,onNewMeeting,onOpenPeople,onAdd,onRefresh,onRefreshAll,onMessageAction,syncing,settings}:{accounts:AccountProfile[];messages:MailMessage[];unfilteredMessages:MailMessage[];activeAccount?:AccountProfile;folders:MailFolder[];folder:MailFolder;localDrafts:ComposeDraft[];categories:CategoryItem[];savedSearches:SavedSearchItem[];onOpenDraft:(draft:ComposeDraft)=>void;onComposeFromMessage:(message:MailMessage,mode:"reply"|"replyAll"|"forward")=>void;onForwardAsAttachment:(message:MailMessage)=>void;onComposeWithAttachments:(message:MailMessage)=>void;onResendMessage:(message:MailMessage)=>void;onRedirectMessage:(message:MailMessage)=>void;onRecallMessage:(message:MailMessage)=>void;onCreateTaskFromMessage:(message:MailMessage)=>void;onCreateEventFromMessage:(message:MailMessage)=>void;onImportEml?:()=>void;onExportEml:(message:MailMessage)=>void;onCreateCategory:()=>void;onEditCategory:(category:CategoryItem)=>void;onDeleteCategory:(category:CategoryItem)=>void;onToggleCategory:(message:MailMessage,category:CategoryItem)=>void;onToggleCategoryFavorite:(category:CategoryItem)=>void;onUseSavedSearch:(item:SavedSearchItem)=>void;onDeleteSavedSearch:(item:SavedSearchItem)=>void;onCreateFolder?:()=>void;onCreateSubfolder?:(folder:MailFolder)=>void;onRenameFolder?:(folder:MailFolder)=>void;onDeleteFolder?:(folder:MailFolder)=>void;onMoveToFolder?:(message:MailMessage,folder:MailFolder)=>void;onCopyToFolder?:(message:MailMessage,folder:MailFolder)=>void;onMoveToAccount?:(message:MailMessage,targetAccountId:string)=>void;onToggleFolderFavorite?:(folder:MailFolder)=>void;onReorderFolder?:(folder:MailFolder,direction:-1|1)=>void;onUpdateMetadata:(message:MailMessage,metadata:{importance?:"low"|"normal"|"high";snoozedUntil?:string;isMuted?:boolean;isPhishing?:boolean;isImportant?:boolean})=>void;onIgnoreConversation:(message:MailMessage)=>void;onSetSenderCleanup:(message:MailMessage)=>void;onAllowRemoteContent:(sender:string)=>void;onBlockSender:(email:string)=>void;onTrustSender:(email:string)=>void;onReleaseSender:(email:string)=>void;focusMessageId?:string;onFolderChange:(folder:MailFolder)=>void;onAccountFolderChange:(accountId:string,folder:MailFolder)=>void;onCompose:()=>void;onNewMeeting:()=>void;onOpenPeople:()=>void;onAdd:()=>void;onRefresh:()=>void;onRefreshAll:()=>void;onMessageAction:(messageId:string,action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox")=>Promise<void>;syncing:boolean;settings:AppSettings}) {
+function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,activeAccount,folders,folder,localDrafts,categories,savedSearches,onOpenDraft,onComposeFromMessage,onForwardAsAttachment,onComposeWithAttachments,onResendMessage,onRedirectMessage,onRecallMessage,onCreateTaskFromMessage,onCreateEventFromMessage,onImportEml,onExportEml,onCreateCategory,onEditCategory,onDeleteCategory,onToggleCategory,onToggleCategoryFavorite,onUseSavedSearch,onDeleteSavedSearch,onCreateFolder,onCreateSubfolder,onRenameFolder,onDeleteFolder,onMoveToFolder,onCopyToFolder,onMoveToAccount,onToggleFolderFavorite,onReorderFolder,onUpdateMetadata,onIgnoreConversation,onSetSenderCleanup,onAllowRemoteContent,onBlockSender,onTrustSender,onReleaseSender,focusMessageId,onConsumeMessageFocus,onFolderChange,onAccountFolderChange,onCompose,onNewMeeting,onOpenPeople,onAdd,onRefresh,onRefreshAll,onMessageAction,syncing,settings}:{onSelectedMessage:(message:MailMessage|undefined)=>void;accounts:AccountProfile[];messages:MailMessage[];unfilteredMessages:MailMessage[];activeAccount?:AccountProfile;folders:MailFolder[];folder:MailFolder;localDrafts:ComposeDraft[];categories:CategoryItem[];savedSearches:SavedSearchItem[];onOpenDraft:(draft:ComposeDraft)=>void;onComposeFromMessage:(message:MailMessage,mode:"reply"|"replyAll"|"forward")=>void;onForwardAsAttachment:(message:MailMessage)=>void;onComposeWithAttachments:(message:MailMessage)=>void;onResendMessage:(message:MailMessage)=>void;onRedirectMessage:(message:MailMessage)=>void;onRecallMessage:(message:MailMessage)=>void;onCreateTaskFromMessage:(message:MailMessage)=>void;onCreateEventFromMessage:(message:MailMessage)=>void;onImportEml?:()=>void;onExportEml:(message:MailMessage)=>void;onCreateCategory:()=>void;onEditCategory:(category:CategoryItem)=>void;onDeleteCategory:(category:CategoryItem)=>void;onToggleCategory:(message:MailMessage,category:CategoryItem)=>void;onToggleCategoryFavorite:(category:CategoryItem)=>void;onUseSavedSearch:(item:SavedSearchItem)=>void;onDeleteSavedSearch:(item:SavedSearchItem)=>void;onCreateFolder?:()=>void;onCreateSubfolder?:(folder:MailFolder)=>void;onRenameFolder?:(folder:MailFolder)=>void;onDeleteFolder?:(folder:MailFolder)=>void;onMoveToFolder?:(message:MailMessage,folder:MailFolder)=>void;onCopyToFolder?:(message:MailMessage,folder:MailFolder)=>void;onMoveToAccount?:(message:MailMessage,targetAccountId:string)=>void;onToggleFolderFavorite?:(folder:MailFolder)=>void;onReorderFolder?:(folder:MailFolder,direction:-1|1)=>void;onUpdateMetadata:(message:MailMessage,metadata:{importance?:"low"|"normal"|"high";snoozedUntil?:string;isMuted?:boolean;isPhishing?:boolean;isImportant?:boolean})=>void;onIgnoreConversation:(message:MailMessage)=>void;onSetSenderCleanup:(message:MailMessage)=>void;onAllowRemoteContent:(sender:string)=>void;onBlockSender:(email:string)=>void;onTrustSender:(email:string)=>void;onReleaseSender:(email:string)=>void;focusMessageId?:MessageFocus;onConsumeMessageFocus:(request:MessageFocus)=>void;onFolderChange:(folder:MailFolder)=>void;onAccountFolderChange:(accountId:string,folder:MailFolder)=>void;onCompose:()=>void;onNewMeeting:()=>void;onOpenPeople:()=>void;onAdd:()=>void;onRefresh:()=>void;onRefreshAll:()=>void;onMessageAction:(message:MessageIdentity,action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox")=>Promise<boolean>;syncing:boolean;settings:AppSettings}) {
   const [selectedId,setSelectedId] = useState<string>();
   const selectedMailboxId=activeAccount?.id??"__all__";
   const [expandedMailboxes,setExpandedMailboxes]=useState<string[]>(()=>readExpandedMailboxes());
   useEffect(()=>{
     setExpandedMailboxes(current=>current.includes(selectedMailboxId)?current:[...current,selectedMailboxId]);
     setSelectedId(undefined);
-  },[selectedMailboxId]);
+  },[selectedMailboxId,folder.path]);
   useEffect(()=>{try{localStorage.setItem("seven-mail:expanded-mailboxes",JSON.stringify(expandedMailboxes));}catch{/* optional preference */}},[expandedMailboxes]);
   const toggleMailbox=(id:string)=>setExpandedMailboxes(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id]);
   const [quickFilter,setQuickFilter] = useState<MailQuickFilter>("all");
@@ -506,13 +508,19 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
   const [reactionBusy,setReactionBusy] = useState(false);
   const [collapsedGroups,setCollapsedGroups] = useState<string[]>([]);
   const swipeStartRef=useRef<{id:string;x:number;y:number}|null>(null);
-  const selected = messages.find(m=>m.id===selectedId);
+  const selected = findSelectedMessage(messages,selectedId);
+  useEffect(()=>{onSelectedMessage(selected);},[selected,onSelectedMessage]);
+  useEffect(()=>()=>onSelectedMessage(undefined),[onSelectedMessage]);
+  function selectMessage(message:MailMessage){
+    if(focusMessageId)onConsumeMessageFocus(focusMessageId);
+    setSelectedId(messageKey(message));
+  }
   const markReadRef=useRef(onMessageAction);
   useEffect(()=>{markReadRef.current=onMessageAction;},[onMessageAction]);
   useEffect(()=>{
     if(!selected||!isUnreadMessage(selected))return;
-    const id=selected.id;
-    const timer=window.setTimeout(()=>{void markReadRef.current(id,"read").catch(()=>undefined);},Math.max(0,settings.markReadDelayMs));
+    const identity={accountId:selected.accountId,id:selected.id};
+    const timer=window.setTimeout(()=>{void markReadRef.current(identity,"read").catch(()=>undefined);},Math.max(0,settings.markReadDelayMs));
     return()=>window.clearTimeout(timer);
   },[selected?.id,selected?.accountId,selected?.isRead,settings.markReadDelayMs]);
 
@@ -565,27 +573,30 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
   const folderMessages=displayMessages.slice(0,visibleCount);
 
   useEffect(()=>{
-    if (focusMessageId && messages.some((message)=>message.id===focusMessageId)) {
-      setSelectedId(focusMessageId);
+    if(!focusMessageId)return;
+    const target=resolveMessageFocus(messages,focusMessageId);
+    if(target){
+      setSelectedId(messageKey(target));
+      onConsumeMessageFocus(focusMessageId);
     }
-  },[focusMessageId,messages]);
+  },[focusMessageId,messages,onConsumeMessageFocus]);
 
   useEffect(()=>{
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.matches("input, textarea, select, [contenteditable='true']")) return;
 
-      const current = selectedId ? messages.find((message)=>message.id===selectedId) : undefined;
-      const index = folderMessages.findIndex((message)=>message.id===selectedId);
+      const current = findSelectedMessage(messages,selectedId);
+      const index = folderMessages.findIndex((message)=>messageKey(message)===selectedId);
 
       if (event.key==="ArrowDown" && folderMessages.length) {
         event.preventDefault();
-        setSelectedId(folderMessages[Math.min(folderMessages.length-1,Math.max(0,index+1))].id);
+        selectMessage(folderMessages[Math.min(folderMessages.length-1,Math.max(0,index+1))]);
         return;
       }
       if (event.key==="ArrowUp" && folderMessages.length) {
         event.preventDefault();
-        setSelectedId(folderMessages[Math.max(0,index<=0?0:index-1)].id);
+        selectMessage(folderMessages[Math.max(0,index<=0?0:index-1)]);
         return;
       }
       if (!current) return;
@@ -609,18 +620,18 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
         onComposeFromMessage(current,"forward");
       }else if(shortcutMatches(event,bindings.archive)){
         event.preventDefault();
-        void act(current.id,"archive");
+        void act(current,"archive");
       }else if(shortcutMatches(event,bindings.toggleRead)){
         event.preventDefault();
-        void act(current.id,current.isRead?"unread":"read");
+        void act(current,current.isRead?"unread":"read");
       }else if(shortcutMatches(event,bindings.delete)){
         event.preventDefault();
-        void act(current.id,"delete");
+        void act(current,"delete");
       }
     };
     window.addEventListener("keydown",onKeyDown);
     return ()=>window.removeEventListener("keydown",onKeyDown);
-  },[selectedId,folderMessages,messages,settings.shortcuts,settings.quickSteps]);
+  },[selectedId,folderMessages,messages,settings.shortcuts,settings.quickSteps,focusMessageId,onConsumeMessageFocus]);
 
   useEffect(()=>{
     setVisibleCount(settings.mailPageSize ?? 50);
@@ -684,7 +695,8 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
   function renderMessageRow(message:MailMessage) {
     const accent=conditionalAccent(message);
     const sender=message.from.name||message.from.email;
-    const selectedRow=selectedId===message.id;
+    const key=messageKey(message);
+    const selectedRow=selectedId===key && selected===message;
     const unread=isUnreadMessage(message);
     return <div
       role="option"
@@ -692,14 +704,14 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
       aria-label={`${unread?"Não lida":"Lida"}, de ${sender}, assunto ${message.subject||"sem assunto"}`}
       tabIndex={selectedRow?0:-1}
       draggable={Boolean(onMoveToFolder)}
-      onDragStart={(event)=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("application/x-seven-mail-message",message.id);}}
-      onPointerDown={(event)=>{if(event.pointerType!=="mouse"||event.button===0)swipeStartRef.current={id:message.id,x:event.clientX,y:event.clientY};}}
+      onDragStart={(event)=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("application/x-seven-mail-message",key);}}
+      onPointerDown={(event)=>{if(event.pointerType!=="mouse"||event.button===0)swipeStartRef.current={id:key,x:event.clientX,y:event.clientY};}}
       onPointerCancel={()=>{swipeStartRef.current=null;}}
-      onPointerUp={(event)=>{const start=swipeStartRef.current;swipeStartRef.current=null;if(!start||start.id!==message.id)return;const dx=event.clientX-start.x;const dy=event.clientY-start.y;if(Math.abs(dx)<72||Math.abs(dx)<Math.abs(dy)*1.35)return;event.preventDefault();event.stopPropagation();void act(message.id,dx>0?"archive":"delete");}}
-      onKeyDown={(event)=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();setSelectedId(message.id);}}}
+      onPointerUp={(event)=>{const start=swipeStartRef.current;swipeStartRef.current=null;if(!start||start.id!==key)return;const dx=event.clientX-start.x;const dy=event.clientY-start.y;if(Math.abs(dx)<72||Math.abs(dx)<Math.abs(dy)*1.35)return;event.preventDefault();event.stopPropagation();void act(message,dx>0?"archive":"delete");}}
+      onKeyDown={(event)=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();selectMessage(message);}}}
       style={accent?{borderLeftColor:accent}:undefined}
       className={"message swipeable "+(accent?"conditional ":"")+(selectedRow?"selected ":"")+(unread?"unread ":"")+(message.isPhishing?"phishing ":"")+(message.isImportant?"important ":"")+(isBlocked(message)?"blocked ":"")}
-      onClick={()=>setSelectedId(message.id)}
+      onClick={()=>selectMessage(message)}
     >
       {settings.showSenderPhotos!==false&&<span className="avatar" aria-hidden="true">{sender[0].toUpperCase()}</span>}
       <span className="message-copy"><span className="message-meta">{unread&&<i className="message-unread-dot" aria-hidden="true"/>}<b>{sender}</b><time>{new Date(message.receivedAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</time></span><strong>{message.subject||"(sem assunto)"}{conversationView&&(conversationCounts.get(conversationKey(message))??0)>1&&<em className="conversation-count"> {conversationCounts.get(conversationKey(message))}</em>}</strong><small>{message.preview}</small>{message.categories.length>0&&<span className="message-category-dots" aria-label={`Categorias: ${message.categories.join(", ")}`}>{message.categories.slice(0,4).map(name=>{const category=categories.find(item=>item.name===name);return <i key={name} title={name} style={{background:category?.color||"#888"}}/>;})}</span>}</span>
@@ -711,10 +723,10 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
   function runQuickAction(event:MouseEvent,message:MailMessage,action:NonNullable<AppSettings["quickActions"]>[number]){
     event.preventDefault();
     event.stopPropagation();
-    if(action==="flag") void act(message.id,message.isFlagged?"unflag":"flag");
-    else if(action==="read") void act(message.id,message.isRead?"unread":"read");
-    else if(action==="pin") void act(message.id,message.isPinned?"unpin":"pin");
-    else void act(message.id,action);
+    if(action==="flag") void act(message,message.isFlagged?"unflag":"flag");
+    else if(action==="read") void act(message,message.isRead?"unread":"read");
+    else if(action==="pin") void act(message,message.isPinned?"unpin":"pin");
+    else void act(message,action);
   }
 
   function quickActionIcon(action:NonNullable<AppSettings["quickActions"]>[number]):IconName {
@@ -726,7 +738,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
   }
 
   async function runQuickStep(message:MailMessage,step:NonNullable<AppSettings["quickSteps"]>[number]){
-    let current=messages.find((item)=>item.id===message.id)??message;
+    let current=findSelectedMessage(messages,messageKey(message))??message;
     for(const action of step.actions){
       if(action.kind==="archive"||action.kind==="delete"||action.kind==="read"||action.kind==="flag"||action.kind==="pin"){
         const mapped=action.kind==="read"
@@ -736,7 +748,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
             : action.kind==="pin"
               ? (current.isPinned?"unpin":"pin")
               : action.kind;
-        await onMessageAction(current.id,mapped);
+        if(!await onMessageAction(current,mapped))return;
         current={...current,
           isRead:mapped==="read"?true:mapped==="unread"?false:current.isRead,
           isFlagged:mapped==="flag"?true:mapped==="unflag"?false:current.isFlagged,
@@ -755,16 +767,13 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
     }
   }
 
-  async function act(messageId:string, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
-    const currentIndex=folderMessages.findIndex((message)=>message.id===messageId);
-    await onMessageAction(messageId, action);
+  async function act(message:MailMessage, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
+    const key=messageKey(message);
+    const currentIndex=folderMessages.findIndex(item=>messageKey(item)===key);
+    if(!await onMessageAction(message, action))return;
     if (["archive","delete","spam","inbox"].includes(action)) {
-      if(settings.openNextAfterDelete && currentIndex>=0){
-        const next=folderMessages[currentIndex+1]??folderMessages[currentIndex-1];
-        setSelectedId(next?.id);
-      }else{
-        setSelectedId(undefined);
-      }
+      const next=settings.openNextAfterDelete && currentIndex>=0 ? folderMessages[currentIndex+1]??folderMessages[currentIndex-1] : undefined;
+      setSelectedId(current=>selectionAfterAction(current,key,next));
     }
   }
 
@@ -813,7 +822,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
               if(!onMoveToFolder)return;
               event.preventDefault();
               const messageId=event.dataTransfer.getData("application/x-seven-mail-message");
-              const dragged=messages.find((message)=>message.id===messageId);
+              const dragged=findSelectedMessage(messages,messageId);
               if(dragged&&dragged.remoteFolder!==item.path) onMoveToFolder(dragged,item);
             }}
           >
@@ -825,7 +834,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
       </nav>);
   const canForward=Boolean(selected&&providerPolicy?.canForward!==false);
   const canCopy=Boolean(selected&&providerPolicy?.canCopy!==false);
-  const messageCommand=(action:"read"|"unread"|"flag"|"unflag"|"archive"|"delete"|"pin"|"unpin")=>{if(selected)void act(selected.id,action);};
+  const messageCommand=(action:"read"|"unread"|"flag"|"unflag"|"archive"|"delete"|"pin"|"unpin")=>{if(selected)void act(selected,action);};
   return <><div className="mail-workspace"><div className="mail-ribbon" role="toolbar" aria-label="Comandos de e-mail">
     <div className="ribbon-group">
       <button type="button" className="ribbon-command" onClick={onCompose}><Icon name="mail" size={18}/><span>Novo e-mail</span></button>
@@ -870,7 +879,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
           const current=account.id===activeAccount?.id;
           return <AccountFolderSection key={account.id} id={account.id} account={account} title={account.email} active={current} expanded={expandedMailboxes.includes(account.id)} onToggle={()=>toggleMailbox(account.id)} folderIcon={folderIcon} folders={current?visibleFolders:undefined} counts={current?activeUnreadCounts:undefined} onSelect={next=>onAccountFolderChange(account.id,next)}
             onCreate={current?onCreateFolder:undefined}
-            onDropMessage={!current&&onMoveToAccount?(messageId)=>{const message=messages.find(item=>item.id===messageId);if(message&&message.accountId!==account.id)onMoveToAccount(message,account.id);}:undefined}>
+            onDropMessage={!current&&onMoveToAccount?(messageId)=>{const message=findSelectedMessage(messages,messageId);if(message&&message.accountId!==account.id)onMoveToAccount(message,account.id);}:undefined}>
             {current&&activeFolderNavigation}
           </AccountFolderSection>;
         })}
@@ -912,7 +921,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
             items={virtualRows}
             estimateSize={settings.compact?62:78}
             getSize={(row)=>row.kind==="group"?34:(settings.compact?62:78)}
-            getKey={(row)=>row.kind==="group"?`group-${row.label}`:row.message.id}
+            getKey={(row)=>row.kind==="group"?`group-${row.label}`:messageKey(row.message)}
             className="message-list virtual-message-list"
             ariaLabel={`Mensagens em ${folder.name}`}
             renderItem={(row)=>row.kind==="group"
@@ -933,14 +942,14 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
             <button type="button" onClick={()=>onComposeFromMessage(selected,"reply")}><Icon name="reply" size={17}/><span>Responder</span></button>
             <button type="button" onClick={()=>onComposeFromMessage(selected,"replyAll")}><Icon name="people" size={17}/><span>Responder a todos</span></button>
             <button type="button" disabled={!canForward} onClick={()=>onComposeFromMessage(selected,"forward")}><Icon name="forward" size={17}/><span>Encaminhar</span></button>
-            <ReadingAssist key={selected.id} message={selected} immersiveOpen={immersiveOpen} onImmersiveClose={()=>setImmersiveOpen(false)}/>
+            <ReadingAssist key={messageKey(selected)} message={selected} immersiveOpen={immersiveOpen} onImmersiveClose={()=>setImmersiveOpen(false)}/>
             <CommandMenu label="Mais opções da mensagem" className="reading-more">
           <button className="secondary seven-desk-meeting" onClick={()=>onCreateEventFromMessage(selected)}><img src="/integrations/seven-desk.svg" alt="" width={18} height={18}/> Reunião</button>
           <button className="secondary" disabled={!canCopy} title={providerPolicy?.canCopy===false?"Bloqueado pela política de sensibilidade":undefined} onClick={()=>onForwardAsAttachment(selected)}><Icon name="paperclip" size={15}/> Encaminhar como anexo</button>{selected.hasAttachments&&<button className="secondary" disabled={!canCopy} onClick={()=>onComposeWithAttachments(selected)}><Icon name="copy" size={15}/> Usar anexos</button>}
           <button className="secondary" onClick={()=>onResendMessage(selected)}><Icon name="send" size={15}/> Reenviar</button>
           <button className="secondary" disabled={!canForward} onClick={()=>onRedirectMessage(selected)}><Icon name="forward" size={15}/> Redirecionar</button>
           {folder.role==="sent"&&<button className="secondary danger-lite" onClick={()=>onRecallMessage(selected)}><Icon name="refresh" size={15}/> Recolher envio</button>}
-          {folder.role==="trash"&&<button className="secondary" onClick={()=>void act(selected.id,"inbox")}><Icon name="inbox" size={15}/> Restaurar</button>}
+          {folder.role==="trash"&&<button className="secondary" onClick={()=>void act(selected,"inbox")}><Icon name="inbox" size={15}/> Restaurar</button>}
           <button className="secondary" onClick={()=>snooze(selected)}><Icon name="clock" size={15}/> Adiar</button>
           <button className={selected.isImportant?"secondary active":"secondary"} onClick={()=>onUpdateMetadata(selected,{isImportant:!selected.isImportant})}><Icon name="star" size={15}/> Importante</button>
           <button className={selected.isMuted?"secondary active":"secondary"} onClick={()=>onUpdateMetadata(selected,{isMuted:!selected.isMuted})}><Icon name="moon" size={15}/> {selected.isMuted?"Liberar conversa":"Silenciar"}</button>
@@ -954,7 +963,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
           <button className="secondary" onClick={()=>openMessageWindow(selected)}><Icon name="plus" size={15}/> Nova janela</button>
           <button className="secondary" onClick={()=>onCreateTaskFromMessage(selected)}><Icon name="check" size={15}/> Criar tarefa</button>
           <button className="secondary" onClick={()=>onExportEml(selected)}><Icon name="download" size={15}/> Salvar EML</button>
-          <button className="secondary danger-lite" onClick={()=>{onUpdateMetadata(selected,{isPhishing:true});void act(selected.id,"spam");}}><Icon name="shield" size={15}/> Phishing</button>
+          <button className="secondary danger-lite" onClick={()=>{onUpdateMetadata(selected,{isPhishing:true});void act(selected,"spam");}}><Icon name="shield" size={15}/> Phishing</button>
           {isBlocked(selected)?<button className="secondary" onClick={()=>onReleaseSender(selected.from.email)}>Liberar remetente</button>:<button className="secondary" onClick={()=>onBlockSender(selected.from.email)}>Bloquear remetente</button>}
           {!isTrusted(selected)&&<button className="secondary" onClick={()=>onTrustSender(selected.from.email)}>Confiar remetente</button>}
               <button type="button" onClick={()=>messageCommand(selected.isPinned?"unpin":"pin")}><Icon name="pin" size={16}/> {selected.isPinned?"Desafixar":"Fixar"}</button>
@@ -967,7 +976,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
         </div>
         {categories.length>0&&<div className="message-categories">{categories.map(category=>{const active=selected.categories.includes(category.name);return <button key={category.id} className={active?"category-chip active":"category-chip"} onClick={()=>onToggleCategory(selected,category)}><i style={{background:category.color}}/>{category.name}</button>;})}</div>}
         {readingToolsOpen&&activeAccount&&folders.length>1&&<div className="move-folder-row"><span>Organizar</span>{onMoveToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onMoveToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Mover para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}{onCopyToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onCopyToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Copiar para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}</div>}
-        <SafeMessageBody message={selected} settings={settings} onAllowRemote={onAllowRemoteContent}/>
+        <SafeMessageBody message={selected} settings={settings} onAllowRemote={onAllowRemoteContent} beforeBody={selected.hasAttachments ? <ReceivedAttachments key={JSON.stringify([selected.accountId,selected.id])} message={selected} canCopy={canCopy}/> : undefined}/>
         {providerPolicy&&(providerPolicy.sensitivityLabelId||!providerPolicy.reactionsAllowed||!providerPolicy.canForward||!providerPolicy.canCopy)&&<div className="provider-policy-banner"><Icon name="shield" size={14}/><div><b>Política do provedor aplicada</b><span>{providerPolicy.sensitivityLabelId?`Rótulo ${providerPolicy.sensitivityLabelId}. `:""}{!providerPolicy.canForward?"Encaminhamento bloqueado. ":""}{!providerPolicy.canCopy?"Cópia bloqueada. ":""}{!providerPolicy.reactionsAllowed?"Reações desativadas pelo remetente/servidor.":""}</span></div></div>}
         {readingToolsOpen&&providerPolicy?.reactionsAllowed!==false&&folder.role!=="sent"&&<div className="message-reactions" aria-label="Reagir à mensagem">
           {["👍","❤️","😂","🎉","😮","🙏"].map((emoji)=><button key={emoji} disabled={reactionBusy} title={`Reagir com ${emoji}`} onClick={()=>{setReactionBusy(true);void bridge.sendMessageReaction(selected.accountId,selected.id,emoji).then(()=>window.alert(`Reação ${emoji} enviada.`)).catch((reason)=>window.alert(reason instanceof Error?reason.message:String(reason))).finally(()=>setReactionBusy(false));}}>{emoji}</button>)}
@@ -976,7 +985,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
 
       </> : <div className="reading-empty"><BrandLogo variant="hero"/><span className="eyebrow">SEVEN MAIL</span><h2>Selecione uma mensagem</h2><p>Leia, responda e organize sem sair da mesma tela.</p></div>}
     </section>
-  </div></div>{details&&<MessageDetailsModal message={details.message} initialTab={details.tab} onClose={()=>setDetails(null)}/>}</>;
+  </div></div>{details&&<MessageDetailsModal key={messageKey(details.message)} message={details.message} initialTab={details.tab} onClose={()=>setDetails(null)}/>}</>;
 }
 
 function CalendarView() {
@@ -1362,6 +1371,7 @@ function UnlockedApp() {
   const [section,setSection] = useState<AppSection>("mail");
   const [meetingDraft,setMeetingDraft]=useState<CalendarEvent|null>(null);
   const [geminiOpen,setGeminiOpen]=useState(false);
+  const [geminiSelectedMail,setGeminiSelectedMail]=useState<MailMessage>();
   const [geminiConnectionMode,setGeminiConnectionMode]=useState<"connect"|"replace"|null>(null);
   const [geminiCredentialEpoch,setGeminiCredentialEpoch]=useState(0);
   const [geminiPreferencesRequest,setGeminiPreferencesRequest]=useState(0);
@@ -1394,7 +1404,8 @@ function UnlockedApp() {
   });
   const [workspaceSearchResults,setWorkspaceSearchResults] = useState<WorkspaceDocument[]>([]);
   const [globalSearchOpen,setGlobalSearchOpen] = useState(false);
-  const [focusMessageId,setFocusMessageId] = useState<string|undefined>(launchMessageId);
+  const [focusMessageId,setFocusMessageId] = useState<MessageFocus|undefined>(()=>launchMessageId?{id:launchMessageId,accountId:launchAccountId}:undefined);
+  const consumeMessageFocus=useCallback((request:MessageFocus)=>setFocusMessageId(current=>current===request?undefined:current),[]);
   const [categories,setCategories] = useState<CategoryItem[]>([]);
   const [savedSearches,setSavedSearches] = useState<SavedSearchItem[]>([]);
   const [signatures,setSignatures] = useState<SignatureItem[]>([]);
@@ -1559,7 +1570,7 @@ function UnlockedApp() {
 
   async function updateMessageMetadata(message: MailMessage, metadata: {importance?:"low"|"normal"|"high";snoozedUntil?:string;isMuted?:boolean;isPhishing?:boolean;isImportant?:boolean}) {
     const updated=await bridge.updateMessageMetadata(message.accountId,message.id,metadata);
-    setMessages((current)=>current.map((item)=>item.id===updated.id?updated:item));
+    setMessages((current)=>current.map((item)=>messageKey(item)===messageKey(updated)?updated:item));
     void pushCloudMessage(updated).catch(() => undefined);
   }
 
@@ -1842,7 +1853,7 @@ function UnlockedApp() {
         : [...message.categories,category.name],
     };
     await bridge.cacheMessage(updated);
-    setMessages((current)=>current.map((item)=>item.id===updated.id?updated:item));
+    setMessages((current)=>current.map((item)=>messageKey(item)===messageKey(updated)?updated:item));
     void pushCloudMessage(updated).catch(() => undefined);
   }
 
@@ -2125,7 +2136,7 @@ function UnlockedApp() {
 
     setActiveId(message.accountId);
     setSearch("");
-    setFocusMessageId(message.id);
+    setFocusMessageId({id:message.id,accountId:message.accountId});
     setSection("mail");
   }
 
@@ -2139,9 +2150,9 @@ function UnlockedApp() {
     const imported = /\.msg$/i.test(path)
       ? await bridge.importMsg(account.id,path)
       : await bridge.importEml(account.id,path);
-    setMessages((current)=>[imported,...current.filter((item)=>item.id!==imported.id)]);
+    setMessages((current)=>[imported,...current.filter((item)=>messageKey(item)!==messageKey(imported))]);
     setSelectedFolder(FALLBACK_FOLDERS[0]);
-    setFocusMessageId(imported.id);
+    setFocusMessageId({id:imported.id,accountId:imported.accountId});
     setSection("mail");
   }
 
@@ -2417,7 +2428,7 @@ function UnlockedApp() {
       if(!latestAccounts.current.some(account=>account.id===target.accountId))return;
       const folder=folders.find(item=>item.path===message.remoteFolder||item.name===message.folder)??FALLBACK_FOLDERS[0];
       selectAccountFolder(message.accountId,folder);
-      setFocusMessageId(message.id);
+      setFocusMessageId({id:message.id,accountId:message.accountId});
       return;
     }
 
@@ -3442,7 +3453,7 @@ function UnlockedApp() {
   async function quickNotificationAction(message:MailMessage,action:"read"|"archive") {
     try{
       const updated=await bridge.messageAction(message.accountId,message.id,action);
-      setMessages((current)=>current.map((item)=>item.id===updated.id?updated:item));
+      setMessages((current)=>current.map((item)=>messageKey(item)===messageKey(updated)?updated:item));
       void bridge.flushMailActions(message.accountId).catch(()=>undefined);
     }finally{
       dismissQuickNotification(message.id);
@@ -3452,7 +3463,7 @@ function UnlockedApp() {
   function openQuickNotification(message:MailMessage) {
     setActiveId(message.accountId);
     setSearch("");
-    setFocusMessageId(message.id);
+    setFocusMessageId({id:message.id,accountId:message.accountId});
     setSection("mail");
     dismissQuickNotification(message.id);
   }
@@ -3485,13 +3496,13 @@ function UnlockedApp() {
     }finally{manualSyncRunning.current=false;publishReceiveHealth();}
   }
 
-  async function applyMessageAction(messageId:string, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
-    if (action==="delete" && settings.confirmBeforeDelete && !window.confirm("Excluir esta mensagem?")) return;
-    const message = messages.find((item)=>item.id===messageId);
-    const accountId = message?.accountId;
-    if(activeAccount&&activeAccount.id!==accountId)return;
-    if (!accountId) return;
+  async function applyMessageAction(identity:MessageIdentity, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
+    if (action==="delete" && settings.confirmBeforeDelete && !window.confirm("Excluir esta mensagem?")) return false;
+    const message = findSelectedMessage(messages,messageKey(identity));
+    if(!message || (activeAccount&&activeAccount.id!==identity.accountId))return false;
+    const {accountId,id:messageId}=identity;
     const updated = await bridge.messageAction(accountId, messageId, action);
+    if(messageKey(updated)!==messageKey(identity))throw new Error("A identidade da mensagem retornada diverge da solicitação.");
     if(action==="flag"){
       void createTaskFromMessage(updated,false).catch(()=>undefined);
     }
@@ -3499,6 +3510,7 @@ function UnlockedApp() {
     setMessages(current=>current.map(item=>item.id===updated.id&&item.accountId===updated.accountId?updated:item));
     void pushCloudMessage(updated).catch(() => undefined);
     void bridge.flushMailActions(accountId).catch(() => undefined);
+    return true;
   }
 
   function handleQueuedSend(info: QueuedSendInfo) {
@@ -3608,13 +3620,13 @@ function UnlockedApp() {
         <button type="button" className="gemini-trigger" aria-label="Google Gemini" title="Google Gemini" aria-expanded={geminiOpen} aria-haspopup="dialog" disabled={geminiConnectionMode!==null} onClick={()=>{if(geminiOpen)setGeminiOpen(false);else setGeminiConnectionMode("connect");}}><GeminiMark/><span>Gemini</span></button>
         {globalSearchOpen&&search.trim()&&<div className="global-search-popover">
           <header><span><Icon name="search" size={15}/><b>Pesquisa global</b></span><button onClick={()=>setGlobalSearchOpen(false)}><Icon name="x" size={13}/></button></header>
-          <div className="global-search-group"><small>E-MAILS</small>{filtered.slice(0,6).map((message)=><button key={message.id} onClick={()=>{setActiveId(message.accountId);setFocusMessageId(message.id);setSection("mail");setGlobalSearchOpen(false);commitSearchHistory();}}><Icon name="mail" size={14}/><span><b>{message.subject||"(sem assunto)"}</b><small>{message.from.name||message.from.email}</small></span></button>)}{filtered.length===0&&<em>Nenhum e-mail encontrado.</em>}</div>
+          <div className="global-search-group"><small>E-MAILS</small>{filtered.slice(0,6).map((message)=><button key={messageKey(message)} onClick={()=>{setActiveId(message.accountId);setFocusMessageId({id:message.id,accountId:message.accountId});setSection("mail");setGlobalSearchOpen(false);commitSearchHistory();}}><Icon name="mail" size={14}/><span><b>{message.subject||"(sem assunto)"}</b><small>{message.from.name||message.from.email}</small></span></button>)}{filtered.length===0&&<em>Nenhum e-mail encontrado.</em>}</div>
           <div className="global-search-group"><small>WORKSPACE</small>{workspaceSearchResults.slice(0,8).map((document)=><button key={`${document.kind}-${document.id}`} onClick={()=>{setSection(workspaceSection(document.kind));setGlobalSearchOpen(false);commitSearchHistory();}}><Icon name={document.kind==="calendar"?"calendar":document.kind==="contact"?"people":document.kind==="task"?"check":document.kind==="note"?"note":"settings"} size={14}/><span><b>{String((document.payload as Record<string,unknown>).title??(document.payload as Record<string,unknown>).displayName??(document.payload as Record<string,unknown>).name??document.kind)}</b><small>{document.kind}</small></span></button>)}{workspaceSearchResults.length===0&&<em>Nenhum item encontrado.</em>}</div>
           {searchHistory.length>0&&<footer><span>Histórico: {searchHistory.slice(0,4).join(" · ")}</span><button onClick={clearSearchHistory}>Limpar histórico</button></footer>}
         </div>}
       </header>
       <div className="content" role="region" aria-label={NAV.find((item)=>item.id===section)?.label??"Conteúdo"}>
-        {section==="mail"&&<MailView accounts={profileAccounts} messages={filtered} unfilteredMessages={scoped} activeAccount={activeAccount} folders={mailFolders} folder={selectedFolder} localDrafts={localDrafts} categories={categories} savedSearches={savedSearches} onOpenDraft={openDraft} onComposeFromMessage={composeFromMessage} onForwardAsAttachment={(message)=>void forwardAsAttachment(message)} onComposeWithAttachments={(message)=>void composeWithAttachments(message)} onResendMessage={(message)=>void resendMessage(message)} onRedirectMessage={(message)=>void redirectMessage(message)} onRecallMessage={(message)=>void recallMessage(message)} onCreateTaskFromMessage={(message)=>void createTaskFromMessage(message)} onCreateEventFromMessage={(message)=>void createEventFromMessage(message)} onImportEml={activeAccount?()=>void importEml():undefined} onExportEml={(message)=>void exportEml(message)} onCreateCategory={()=>void createCategory()} onEditCategory={(category)=>void editCategory(category)} onDeleteCategory={(category)=>void deleteCategory(category)} onToggleCategory={(message,category)=>void toggleMessageCategory(message,category)} onToggleCategoryFavorite={(category)=>void toggleCategoryFavorite(category)} onUseSavedSearch={(item)=>setSearch(item.query)} onDeleteSavedSearch={(item)=>void deleteSavedSearch(item)} onCreateFolder={activeAccount?()=>void createCustomFolder():undefined} onCreateSubfolder={activeAccount?(folder)=>void createCustomFolder(folder):undefined} onRenameFolder={activeAccount?(folder)=>void renameCustomFolder(folder):undefined} onDeleteFolder={activeAccount?(folder)=>void deleteCustomFolder(folder):undefined} onMoveToFolder={activeAccount?(message,folder)=>void moveToFolder(message,folder):undefined} onCopyToFolder={activeAccount?(message,folder)=>void copyToFolder(message,folder):undefined} onMoveToAccount={(message,targetAccountId)=>void moveMessageAcrossAccounts(message,targetAccountId)} onToggleFolderFavorite={activeAccount?(folder)=>void toggleFolderFavorite(folder):undefined} onReorderFolder={activeAccount?(folder,direction)=>reorderFolder(folder,direction):undefined} onUpdateMetadata={(message,metadata)=>void updateMessageMetadata(message,metadata)} onIgnoreConversation={(message)=>void ignoreConversation(message)} onSetSenderCleanup={setSenderCleanup} onAllowRemoteContent={(sender)=>setSettings((current)=>({...current,remoteContentAllowedSenders:[...new Set([...(current.remoteContentAllowedSenders??[]),sender.toLocaleLowerCase("pt-BR")])]}))} onBlockSender={(email)=>addPolicy("blockedSenders",email)} onTrustSender={(email)=>addPolicy("trustedSenders",email)} onReleaseSender={releaseSender} focusMessageId={focusMessageId} onFolderChange={next=>selectAccountFolder(activeAccount?.id??"__all__",next)} onAccountFolderChange={selectAccountFolder} onCompose={startNewMessage} onNewMeeting={()=>startMeeting()} onOpenPeople={()=>{setSearch("");setSection("people");}} onAdd={()=>setAccountOpen(true)} onRefresh={()=>void syncNow()} onRefreshAll={()=>void syncNow(true)} onMessageAction={applyMessageAction} syncing={receiveCount>0} settings={{...settings,mailPageSize:settings.memorySaverEnabled?25:(settings.mailPageSize??50)}}/>} 
+        {section==="mail"&&<MailView onSelectedMessage={setGeminiSelectedMail} accounts={profileAccounts} messages={filtered} unfilteredMessages={scoped} activeAccount={activeAccount} folders={mailFolders} folder={selectedFolder} localDrafts={localDrafts} categories={categories} savedSearches={savedSearches} onOpenDraft={openDraft} onComposeFromMessage={composeFromMessage} onForwardAsAttachment={(message)=>void forwardAsAttachment(message)} onComposeWithAttachments={(message)=>void composeWithAttachments(message)} onResendMessage={(message)=>void resendMessage(message)} onRedirectMessage={(message)=>void redirectMessage(message)} onRecallMessage={(message)=>void recallMessage(message)} onCreateTaskFromMessage={(message)=>void createTaskFromMessage(message)} onCreateEventFromMessage={(message)=>void createEventFromMessage(message)} onImportEml={activeAccount?()=>void importEml():undefined} onExportEml={(message)=>void exportEml(message)} onCreateCategory={()=>void createCategory()} onEditCategory={(category)=>void editCategory(category)} onDeleteCategory={(category)=>void deleteCategory(category)} onToggleCategory={(message,category)=>void toggleMessageCategory(message,category)} onToggleCategoryFavorite={(category)=>void toggleCategoryFavorite(category)} onUseSavedSearch={(item)=>setSearch(item.query)} onDeleteSavedSearch={(item)=>void deleteSavedSearch(item)} onCreateFolder={activeAccount?()=>void createCustomFolder():undefined} onCreateSubfolder={activeAccount?(folder)=>void createCustomFolder(folder):undefined} onRenameFolder={activeAccount?(folder)=>void renameCustomFolder(folder):undefined} onDeleteFolder={activeAccount?(folder)=>void deleteCustomFolder(folder):undefined} onMoveToFolder={activeAccount?(message,folder)=>void moveToFolder(message,folder):undefined} onCopyToFolder={activeAccount?(message,folder)=>void copyToFolder(message,folder):undefined} onMoveToAccount={(message,targetAccountId)=>void moveMessageAcrossAccounts(message,targetAccountId)} onToggleFolderFavorite={activeAccount?(folder)=>void toggleFolderFavorite(folder):undefined} onReorderFolder={activeAccount?(folder,direction)=>reorderFolder(folder,direction):undefined} onUpdateMetadata={(message,metadata)=>void updateMessageMetadata(message,metadata)} onIgnoreConversation={(message)=>void ignoreConversation(message)} onSetSenderCleanup={setSenderCleanup} onAllowRemoteContent={(sender)=>setSettings((current)=>({...current,remoteContentAllowedSenders:[...new Set([...(current.remoteContentAllowedSenders??[]),sender.toLocaleLowerCase("pt-BR")])]}))} onBlockSender={(email)=>addPolicy("blockedSenders",email)} onTrustSender={(email)=>addPolicy("trustedSenders",email)} onReleaseSender={releaseSender} focusMessageId={focusMessageId} onConsumeMessageFocus={consumeMessageFocus} onFolderChange={next=>selectAccountFolder(activeAccount?.id??"__all__",next)} onAccountFolderChange={selectAccountFolder} onCompose={startNewMessage} onNewMeeting={()=>startMeeting()} onOpenPeople={()=>{setSearch("");setSection("people");}} onAdd={()=>setAccountOpen(true)} onRefresh={()=>void syncNow()} onRefreshAll={()=>void syncNow(true)} onMessageAction={applyMessageAction} syncing={receiveCount>0} settings={{...settings,mailPageSize:settings.memorySaverEnabled?25:(settings.mailPageSize??50)}}/>} 
         {section==="calendar"&&<PersistentCalendarView accounts={profileAccounts} settings={settings} initialMeeting={meetingDraft} onMeetingOpened={()=>setMeetingDraft(null)}/>} 
         {section==="people"&&<PersistentPeopleView query={search} accounts={profileAccounts}/>}
         {section==="tasks"&&<PersistentTasksView onOpenRelatedMessage={(messageId)=>void openRelatedMessage(messageId)}/>} 
@@ -3622,7 +3634,7 @@ function UnlockedApp() {
         {section==="rules"&&<PersistentRulesView onRunRules={runRulesNow}/>} 
         {section==="settings"&&<SettingsView settings={settings} onChange={setSettings} runtime={runtime} accounts={accounts} activeAccountId={activeAccount?.id} onAccountsChange={(next)=>{setAccounts(next);if(!next.some((account)=>account.id===activeId)){setActiveId(next.find((account)=>account.isDefault)?.id??next[0]?.id);}}} signatures={signatures} onSaveSignature={saveSignature} onDeleteSignature={deleteSignature} profiles={profiles} activeProfileId={activeProfileId} onActivateProfile={activateProfile} onSaveProfile={saveProfile} onDeleteProfile={deleteProfile} onUpdateInfo={setUpdateInfo}/>}
       </div>
-      {geminiOpen&&<GeminiPanel key={(activeProfileId??"default")+":"+geminiCredentialEpoch} accounts={profileAccounts} initialAccountId={activeAccount?.id} composeOpen={composeOpen} onSaveSignature={saveSignature} onConnectionRequired={requireGeminiConnection} onChangeKey={()=>setGeminiConnectionMode("replace")} preferencesRequest={geminiPreferencesRequest} onClose={()=>setGeminiOpen(false)} onDraft={draft=>{setGeminiOpen(false);openDraft(draft);}}/>}
+      {geminiOpen&&<GeminiPanel key={(activeProfileId??"default")+":"+geminiCredentialEpoch+":"+(activeAccount?.id??geminiSelectedMail?.accountId??"")} accounts={profileAccounts} initialAccountId={activeAccount?.id??geminiSelectedMail?.accountId} selectedMessage={section==="mail"&&geminiSelectedMail?.accountId===(activeAccount?.id??geminiSelectedMail?.accountId)?geminiSelectedMail:undefined} composeOpen={composeOpen} onSaveSignature={saveSignature} onConnectionRequired={requireGeminiConnection} onChangeKey={()=>setGeminiConnectionMode("replace")} preferencesRequest={geminiPreferencesRequest} onClose={()=>setGeminiOpen(false)} onDraft={draft=>{setGeminiOpen(false);openDraft(draft);}}/>}
     </main>
     {geminiConnectionMode&&<GeminiConnectionDialog mode={geminiConnectionMode} onConnected={openConnectedGemini} onClose={()=>setGeminiConnectionMode(null)} onPreferences={()=>{setGeminiConnectionMode(null);setGeminiPreferencesRequest(value=>value+1);}}/>}
     {composeOpen&&<Composer accounts={profileAccounts} signatures={signatures} initialAccountId={composeAccount?.id} initialDraft={draftToOpen} settings={settings} onClose={closeComposer} onQueued={(info)=>{handleQueuedSend(info);void refreshDrafts();}}/>}
