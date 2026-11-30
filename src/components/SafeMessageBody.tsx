@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent } from "react";
+import { useMemo, type MouseEvent, type ReactNode } from "react";
 import type { AppSettings, MailMessage } from "../types";
 import { htmlElementPolicy, safeMailLink, safeMailImage, safeTableSpan } from "../lib/mail-html-policy";
 
@@ -123,10 +123,12 @@ export function SafeMessageBody({
   message,
   settings,
   onAllowRemote,
+  beforeBody,
 }: {
   message: MailMessage;
   settings: AppSettings;
   onAllowRemote: (sender: string) => void;
+  beforeBody?: ReactNode;
 }) {
   const sender = message.from.email.toLocaleLowerCase("pt-BR");
   const trusted = new Set([
@@ -171,6 +173,7 @@ export function SafeMessageBody({
       {!sanitized && message.bodyHtml?.trim() && (
         <div className="remote-content-banner">HTML muito complexo para exibição segura. Exibindo texto simples.</div>
       )}
+      {beforeBody}
       {sanitized
         ? <article className="mail-body safe-html" onClick={handleClick} dangerouslySetInnerHTML={{ __html: sanitized.html }} />
         : <article className="mail-body">{message.bodyText || message.preview}</article>}
