@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "seven-mail"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "aes-gcm",
  "async-imap",
