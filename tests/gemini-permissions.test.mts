@@ -59,7 +59,6 @@ test("explicit multimodal attachment input is bounded and does not automatically
  assert.match(panel,/type="file"/);
  assert.match(panel,/onPaste=/);
  assert.match(panel,/files:payloadFiles/);
- assert.match(panel,/files:payloadFiles/);
  assert.match(panel,/URL.revokeObjectURL/);
 });
 

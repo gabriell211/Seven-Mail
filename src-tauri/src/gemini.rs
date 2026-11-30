@@ -350,13 +350,23 @@ fn score_fields(tokens:&[String],subject:&str,sender:&str,body:&str)->usize{
         weight*(usize::from(subject.contains(term))*7+usize::from(sender.contains(term))*9+usize::from(body.contains(term))*3)
     }).sum()
 }
-fn snapshot(message:&MailMessage, body_limit:usize)->serde_json::Value{
+fn relevant_excerpt(body:&str,tokens:&[String],limit:usize)->String{
+    if body.chars().count()<=limit{return body.to_owned();}
+    let lines:Vec<_>=body.lines().collect();
+    let mut best=(0usize,0usize);
+    for (index,line) in lines.iter().enumerate(){let score=score_fields(tokens,"","",line);if score>best.1{best=(index,score);}}
+    let head=clipped(body,limit/2);
+    if best.1==0{return clipped(body,limit);}
+    let passage=lines[best.0..].join("\n");
+    format!("{head}\n[... trecho relevante ...]\n{}",clipped(&passage,limit/2))
+}
+fn snapshot(message:&MailMessage, body_limit:usize,tokens:&[String])->serde_json::Value{
     let body=message.body_text.as_deref().filter(|value|!value.trim().is_empty()).unwrap_or(&message.preview);
     serde_json::json!({
         "id":message.id,"subject":clipped(&message.subject,350),
         "sender":clipped(&message.from.email,254),"senderName":message.from.name.as_deref().map(|v|clipped(v,160)),
         "date":message.received_at,"folder":clipped(&message.folder,100),"unread":!message.is_read,
-        "text":clipped(body,body_limit)
+        "text":relevant_excerpt(body,tokens,body_limit)
     })
 }
 fn relevant_context(messages:&[MailMessage],question:&str,chosen:Option<&MailMessage>)->Vec<serde_json::Value>{
@@ -370,7 +380,7 @@ fn relevant_context(messages:&[MailMessage],question:&str,chosen:Option<&MailMes
     let mut context=Vec::new();
     let mut bytes=0usize;
     let mut add=|message:&MailMessage,limit:usize|{
-        let value=snapshot(message,limit);
+        let value=snapshot(message,limit,&tokens);
         let size=value.to_string().len();
         if bytes+size<=80*1024{bytes+=size;context.push(value);}
     };
@@ -620,7 +630,7 @@ pub async fn gemini_ask(token:String,account_id:String,question:String,history:V
             access.proposal=Some(Proposal{id:id.clone(),created_at:Instant::now(),draft:draft.clone()});
             (Some(id),Some(draft))
         }else{(None,None)};
-        let answer=if !draft_reply{draft.as_ref().map(|value|value.body_text.clone()).unwrap_or(answer)}else{answer};
+        let answer=if !draft_reply{if let Some(value)=draft.as_ref(){value.body_text.clone()}else if answer.trim_start().starts_with("<<<SEVEN_DRAFT>>>"){"Não foi possível preparar um rascunho válido. Tente novamente ou informe o destinatário e o conteúdo desejado.".into()}else{answer}}else{answer};
         Ok(Answer{answer,proposal_id,draft,message_count:context.len(),output_tokens,output_token_limit:MAX_OUTPUT_TOKENS})
     }).await.map_err(|_|"Falha ao consultar o Gemini.".to_string())?
 }
@@ -922,6 +932,13 @@ mod relevant_mail_tests{
     fn relevant_sender_and_ticket_beat_unrelated_recent_mail(){
         let tokens=terms("quanto tempo a Seven Keys me pediu para o email ficar bom? chamado 74662");
         assert!(score_fields(&tokens,"Chamado 74662","Seven Keys <chamado@sevenkeys.com.br>","prazo de 48 horas")>score_fields(&tokens,"Notificação de segurança","Google","nova senha"));
+    }
+    #[test]
+    fn excerpt_preserves_a_relevant_line_beyond_the_header(){
+        let text=format!("{}\nSeven Keys informou prazo de 48 horas.\nFim","x".repeat(9000));
+        let excerpt=relevant_excerpt(&text,&terms("Seven Keys"),1000);
+        // The relevant passage must not be consumed by the long preceding line.
+        assert!(excerpt.contains("48 horas"));
     }
     #[test]
     fn draft_is_inert_and_strictly_structured(){
