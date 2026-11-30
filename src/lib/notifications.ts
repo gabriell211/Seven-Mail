@@ -9,8 +9,8 @@ async function submit(title:string,body:string):Promise<boolean>{
 export async function notifyNewMessages(messages:MailMessage[]):Promise<boolean>{
  const payloads=notificationPayloads(messages);
  if(!payloads.length)return false;
- const results=await Promise.all(payloads.map(item=>submit(item.title,item.body)));
- return results.some(Boolean);
+ const item=payloads[0];
+ return submit(item.title,item.body);
 }
 export async function notifyTaskReminder(task:TaskItem):Promise<boolean>{
  const date=task.dueAt?new Date(task.dueAt):null;

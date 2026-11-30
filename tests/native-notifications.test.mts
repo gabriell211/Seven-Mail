@@ -11,8 +11,8 @@ test("deduplication is scoped to account and summaries count only unread arrival
  assert.equal(freshNotificationMessages([msg("1"),msg("1"),msg("1","b")],seen).length,2);
  assert.equal(freshNotificationMessages([msg("1")],seen).length,0);
  const payloads=notificationPayloads([msg("1"),msg("2"),msg("3"),msg("4"),{...msg("5"),isRead:true}]);
- assert.equal(payloads.length,4);
- assert.equal(payloads[3].body,"+1 nova mensagem");
+ assert.equal(payloads.length,1);
+ assert.equal(payloads[0].body,"4 novas mensagens");
 });
 test("native transport is registered and has no test button or redundant in-app notification",()=>{
  const native=readFileSync(new URL("../src-tauri/src/lib.rs",import.meta.url),"utf8");

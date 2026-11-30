@@ -7,7 +7,8 @@ import { disable as disableAutostart, enable as enableAutostart } from "@tauri-a
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon, type IconName } from "./icons";
-import { bridge } from "./lib/bridge";
+import { bridge, subscribeOutbox } from "./lib/bridge";
+import { feedbackFromResult, sameFeedback, summarizeQueue, type TransferFeedback } from "./lib/mail-transfer";
 import { GeminiPanel,GeminiMark } from "./components/GeminiPanel";
 import { GeminiConnectionDialog } from "./components/GeminiConnectionDialog";
 import { PersistentCalendarView, PersistentNotesView, PersistentPeopleView, PersistentRulesView, PersistentTasksView } from "./components/WorkspaceViews";
@@ -38,7 +39,7 @@ import { QuickNotificationStack } from "./components/QuickNotificationStack";
 import { UpdateBanner, type UpdateInfo } from "./components/UpdateBanner";
 import { Composer, type ComposeDraft, type QueuedSendInfo } from "./components/Composer";
 import { notifyCalendarReminder, notifyNewMessages, notifyTaskReminder } from "./lib/notifications";
-import { freshNotificationMessages } from "./lib/notification-policy";
+import { freshNotificationMessages, recentNotificationMessages } from "./lib/notification-policy";
 import { pullCloudAccounts, pullCloudMessages, pushCloudAccount, pushCloudAccounts, pushCloudDocument, pushCloudMessage, pushCloudMessages } from "./lib/neon";
 import { syncWorkspaceCollection } from "./lib/workspace-sync";
 import { matchesMailQuery, matchesQuickFilter, matchesInboxTab, type InboxTab, type MailQuickFilter } from "./lib/mail-search";
@@ -863,7 +864,7 @@ function MailView({accounts,messages,unfilteredMessages,activeAccount,folders,fo
       
     </div>
     <div className="ribbon-group">
-      <button type="button" className="ribbon-command" disabled={accounts.length===0||syncing} onClick={onRefreshAll}><Icon name="refresh" size={18}/><span>{syncing?"Sincronizando…":"Enviar/Receber contas"}</span></button>
+      <button type="button" className="ribbon-command" disabled={accounts.length===0||syncing} onClick={onRefreshAll}><Icon name="refresh" size={18}/><span>Enviar/Receber contas</span></button>
       <CommandMenu label="Mais comandos" className="ribbon-more">
         <button type="button" onClick={onRefresh} disabled={accounts.length===0||syncing}><Icon name="refresh" size={16}/> Sincronizar pasta atual</button>
         {onImportEml&&<button type="button" onClick={onImportEml}><Icon name="upload" size={16}/> Importar EML ou MSG</button>}
@@ -1385,6 +1386,10 @@ function UnlockedApp() {
   const [messages,setMessages] = useState<MailMessage[]>([]);
   const [quickNotifications,setQuickNotifications] = useState<MailMessage[]>([]);
   const notifiedMessageKeys=useRef(new Set<string>());
+  const notificationBatch=useRef<MailMessage[]>([]);
+  const notificationTimer=useRef<number|undefined>(undefined);
+  const notificationClearTimer=useRef<number|undefined>(undefined);
+  const nextNotificationAt=useRef(0);
   const [updateInfo,setUpdateInfo] = useState<UpdateInfo>();
   const dismissedUpdate = useRef<{version:string;at:number}|null>(null);
   const [mailFolders,setMailFolders] = useState<MailFolder[]>(FALLBACK_FOLDERS);
@@ -1412,7 +1417,12 @@ function UnlockedApp() {
   const [syncState,setSyncState] = useState<"unknown"|"syncing"|"synced"|"error"|"offline">("unknown");
   const [lastSyncAt,setLastSyncAt] = useState<number>();
   const [syncError,setSyncError] = useState<string>();
-  const [sendFeedback,setSendFeedback] = useState<{state:"queued"|"sending"|"accepted"|"error";title:string;detail:string;id?:string}|null>(null);
+  const [sendFeedback,setSendFeedback] = useState<TransferFeedback|null>(null);
+  const [outboxBusy,setOutboxBusy]=useState(false);
+  const [outboxSummary,setOutboxSummary]=useState({pending:0,retry:0,failed:0,uncertain:0});
+  const [outboxWakeAt,setOutboxWakeAt]=useState<number>();
+  const manualSyncRunning=useRef(false);
+  const scheduledSyncRunning=useRef(false);
   const externalOpenInitialized = useRef(false);
   const [bootState,setBootState] = useState({
     runtime: false,
@@ -1450,6 +1460,8 @@ function UnlockedApp() {
     : accounts,[activeProfile,accounts]);
   const unified = activeId==="__all__";
   const activeAccount = unified ? undefined : (profileAccounts.find(a=>a.id===activeId)||profileAccounts[0]);
+  const currentMailbox=useRef({unified,accountId:activeAccount?.id});
+  currentMailbox.current={unified,accountId:activeAccount?.id};
   const composeAccount = activeAccount ?? profileAccounts.find((account)=>account.isDefault) ?? profileAccounts[0];
   const bootReady = bootState.runtime && bootState.accounts && bootState.workspace && bootState.messages;
   const unreadBadgeCount=useMemo(
@@ -2919,68 +2931,74 @@ function UnlockedApp() {
   },[settings.notificationsEnabled,settings.quietHoursEnabled,settings.quietHoursStart,settings.quietHoursEnd]);
 
   useEffect(()=>{
-    void bridge.listQueue().then((queue)=>{
-      const interrupted=queue.filter((operation)=>operation.payload._deliveryState==="delivery_unknown");
-      if(interrupted.length){
-        setSendFeedback({state:"error",title:"Operações interrompidas",detail:`${interrupted.length} operação(ões) preservada(s) sem reenvio automático. Confira o servidor antes de repetir.`});
-      }
-    }).catch((reason)=>{
-      setSendFeedback({state:"error",title:"Falha ao consultar a caixa de saída",detail:reason instanceof Error?reason.message:String(reason)});
-    });
     let disposed=false;
     let flushing=false;
-    const flush = async () => {
-      if (disposed||flushing||!navigator.onLine) return;
-      flushing=true;
+    let queueRead=0;
+    const feedback=(next:TransferFeedback)=>setSendFeedback(current=>sameFeedback(current,next)?current:next);
+    const refreshQueue=async()=>{
+      const request=++queueRead;
       try {
-      await bridge.flushOutbox()
-        .then(async(result)=>{
-          if(result.sent>0){
-            const refreshed=await bridge.listCachedMessages(unified?undefined:activeAccount?.id).catch(()=>null);
-            if(refreshed) setMessages(refreshed);
-          }
-          if(result.deliveryWarnings?.length){
-            setSendFeedback({
-              state:"error",
-              title:"Caixa de saída requer atenção",
-              detail:result.deliveryWarnings.join(" · "),
-            });
-          }else if(result.sentCopyWarnings.length>0){
-            setSendFeedback({
-              state:"accepted",
-              title:"Enviado · cópia pendente",
-              detail:`SMTP aceitou a mensagem, mas Enviados ainda não confirmou: ${result.sentCopyWarnings.join(" · ")}`,
-            });
-          }
-        })
-        .catch((reason)=>{
-          setSendFeedback({
-            state:"error",
-            title:"Falha na caixa de saída",
-            detail:reason instanceof Error?reason.message:String(reason),
+        const queue=await bridge.listQueue();
+        if(disposed||request!==queueRead)return;
+        const summary=summarizeQueue(queue);
+        setOutboxSummary(current=>current.pending===summary.pending&&current.retry===summary.retry&&current.failed===summary.failed&&current.uncertain===summary.uncertain?current:summary);
+      } catch(reason) {
+        if(!disposed&&request===queueRead)feedback({state:"error",title:"Falha ao consultar a caixa de saída",detail:reason instanceof Error?reason.message:String(reason)});
+      }
+    };
+    const unsubscribe=subscribeOutbox(event=>{
+      if(disposed)return;
+      if(event.type==="start"){setOutboxBusy(true);return;}
+      setOutboxBusy(false);
+      if(event.type==="error")feedback({state:"error",title:"Falha na caixa de saída",detail:event.error instanceof Error?event.error.message:String(event.error)});
+      else{
+        const next=feedbackFromResult(event.result);
+        if(next)feedback(next);
+        if(event.result.sent>0){
+          const scope=currentMailbox.current;
+          void bridge.listCachedMessages(scope.unified?undefined:scope.accountId).then(refreshed=>{
+            if(!disposed&&currentMailbox.current.unified===scope.unified&&currentMailbox.current.accountId===scope.accountId)setMessages(refreshed);
+          }).catch(()=>undefined);
+        }
+      }
+      void refreshQueue();
+    });
+    const flush=async()=>{
+      if(disposed||flushing||!navigator.onLine)return;
+      flushing=true;
+      try{
+        await bridge.flushOutbox().catch(()=>undefined);
+        if(disposed)return;
+        await refreshQueue();
+        await Promise.all(profileAccounts.filter(account=>!account.muted).map(async account=>{
+          await bridge.flushMailActions(account.id).catch(reason=>{
+            if(!disposed){setSyncError(reason instanceof Error?reason.message:String(reason));setSyncState("error");}
           });
-        });
-      await Promise.all(profileAccounts.filter(account=>!account.muted).map(async account=>{
-        if(disposed) return;
-        await bridge.flushMailActions(account.id).catch((reason)=>{
-          if(!disposed){
-            setSyncError(reason instanceof Error?reason.message:String(reason));
-            setSyncState("error");
-          }
-        });
-      }));
-      } finally { flushing=false; }
+        }));
+      }finally{flushing=false;}
     };
-
+    void refreshQueue();
     void flush();
-    const timer = window.setInterval(flush, 15_000);
-    window.addEventListener("online", flush);
-    return ()=>{
-      disposed=true;
-      window.clearInterval(timer);
-      window.removeEventListener("online", flush);
-    };
-  },[profileAccounts,activeAccount?.id,unified]);
+    const timer=window.setInterval(()=>void flush(),15_000);
+    const online=()=>void flush();
+    window.addEventListener("online",online);
+    return()=>{disposed=true;unsubscribe();window.clearInterval(timer);window.removeEventListener("online",online);};
+  },[profileAccounts]);
+
+  useEffect(()=>{
+    if(outboxWakeAt===undefined)return;
+    const timer=window.setTimeout(()=>{
+      setOutboxWakeAt(current=>current===outboxWakeAt?undefined:current);
+      if(navigator.onLine)void bridge.flushOutbox().catch(()=>undefined);
+    },Math.min(2_147_000_000,Math.max(0,outboxWakeAt-Date.now())));
+    return()=>window.clearTimeout(timer);
+  },[outboxWakeAt]);
+
+  useEffect(()=>{
+    if(!undoSend)return;
+    const timer=window.setTimeout(()=>setUndoSend(current=>current?.id===undoSend.id?null:current),Math.max(0,undoSend.expiresAt-Date.now()));
+    return()=>window.clearTimeout(timer);
+  },[undoSend]);
 
   useEffect(()=>{
     if (profileAccounts.length===0){
@@ -2990,9 +3008,8 @@ function UnlockedApp() {
     }
 
     let disposed = false;
-    let running = false;
     const run = async () => {
-      if(disposed||running) return;
+      if(disposed||scheduledSyncRunning.current||manualSyncRunning.current) return;
       if(!navigator.onLine){
         setSyncState("offline");
         setSyncError("Sem conexão com a internet.");
@@ -3006,7 +3023,7 @@ function UnlockedApp() {
         return;
       }
 
-      running=true;
+      scheduledSyncRunning.current=true;
       setSyncState("syncing");
       setSyncError(undefined);
       const errors:string[]=[];
@@ -3067,7 +3084,7 @@ function UnlockedApp() {
         setSyncState("synced");
       }
       } finally {
-        running=false;
+        scheduledSyncRunning.current=false;
       }
     };
 
@@ -3236,58 +3253,6 @@ function UnlockedApp() {
   ]);
 
   useEffect(()=>{
-    if(!bootReady) return;
-    const accounts=profileAccounts.filter((account)=>account.incomingProtocol==="pop3"&&!account.muted);
-    if(accounts.length===0) return;
-    let disposed=false;
-
-    let polling=false;
-    const poll=async()=>{
-      if(disposed||polling||!navigator.onLine) return;
-      polling=true;
-      try {
-      for(const account of accounts){
-        if(disposed) return;
-        try{
-          const before=await bridge.listCachedMessages(account.id).catch(()=>[] as MailMessage[]);
-          const known=new Set(before.map((message)=>message.id));
-          await bridge.syncInbox(account.id,settings.memorySaverEnabled?25:(settings.mailPageSize??50));
-          const after=await bridge.listCachedMessages(account.id);
-          const fresh=after.filter((message)=>message.folder==="Caixa de entrada"&&!known.has(message.id));
-          if(activeAccount?.id===account.id) setMessages(after);
-          if(unified) setMessages(await bridge.listCachedMessages());
-          if(fresh.length>0&&settings.notificationsEnabled&&!notificationsMutedNow(settings)){
-            void surfaceNewMessages(fresh);
-          }
-          setLastSyncAt(Date.now());
-          setSyncError(undefined);
-          setSyncState("synced");
-        }catch(reason){
-          setSyncError(`${account.email} (POP3): ${reason instanceof Error?reason.message:String(reason)}`);
-          setSyncState(navigator.onLine?"error":"offline");
-        }
-      }
-      } finally { polling=false; }
-    };
-
-    void poll();
-    const interval=window.setInterval(()=>void poll(),settings.batterySaverEnabled?60_000:30_000);
-    return ()=>{
-      disposed=true;
-      window.clearInterval(interval);
-    };
-  },[
-    bootReady,
-    profileAccounts,
-    activeAccount?.id,
-    unified,
-    settings.notificationsEnabled,
-    settings.memorySaverEnabled,
-    settings.mailPageSize,
-    settings.batterySaverEnabled,
-  ]);
-
-  useEffect(()=>{
     const onKeyDown = (event: KeyboardEvent) => {
       const bindings=settings.shortcuts??DEFAULT_SETTINGS.shortcuts!;
 
@@ -3442,18 +3407,32 @@ function UnlockedApp() {
     setQuickNotifications((current)=>current.filter((item)=>item.id!==messageId));
   }
 
-  async function surfaceNewMessages(fresh:MailMessage[]) {
-    const visible=freshNotificationMessages(fresh,notifiedMessageKeys.current);
-    if(visible.length===0) return;
-    if(await notifyNewMessages(visible))return;
-    // In-app fallback only when native submission fails.
-    setQuickNotifications((current)=>{
-      const merged=[...visible,...current.filter((item)=>!visible.some((freshMessage)=>freshMessage.id===item.id))];
-      return merged.slice(0,6);
-    });
-    for(const message of visible) {
-      window.setTimeout(()=>dismissQuickNotification(message.id),12_000);
-    }
+  useEffect(()=>{
+    return()=>{
+      if(notificationTimer.current!==undefined)window.clearTimeout(notificationTimer.current);
+      if(notificationClearTimer.current!==undefined)window.clearTimeout(notificationClearTimer.current);
+      notificationTimer.current=undefined;
+      notificationClearTimer.current=undefined;
+      notificationBatch.current=[];
+    };
+  },[]);
+
+  function surfaceNewMessages(fresh:MailMessage[]) {
+    const visible=recentNotificationMessages(freshNotificationMessages(fresh,notifiedMessageKeys.current),Date.now());
+    if(!visible.length)return;
+    notificationBatch.current.push(...visible);
+    if(notificationTimer.current!==undefined)return;
+    notificationTimer.current=window.setTimeout(async()=>{
+      notificationTimer.current=undefined;
+      const visible=notificationBatch.current.splice(0);
+      if(!visible.length||!settings.notificationsEnabled||notificationsMutedNow(settings))return;
+      nextNotificationAt.current=Date.now()+30_000;
+      if(await notifyNewMessages(visible))return;
+      // Only one in-app summary when the OS notification cannot be submitted.
+      setQuickNotifications(visible);
+      if(notificationClearTimer.current!==undefined)window.clearTimeout(notificationClearTimer.current);
+      notificationClearTimer.current=window.setTimeout(()=>setQuickNotifications([]),12_000);
+    },Math.max(3000,nextNotificationAt.current-Date.now()));
   }
 
   async function quickNotificationAction(message:MailMessage,action:"read"|"archive") {
@@ -3500,12 +3479,13 @@ function UnlockedApp() {
   }
 
   async function syncNow(allAccounts=false) {
-    if (profileAccounts.length===0 || syncState==="syncing") return;
+    if (profileAccounts.length===0 || manualSyncRunning.current || scheduledSyncRunning.current) return;
     if(!navigator.onLine){
       setSyncState("offline");
       setSyncError("Sem conexão com a internet.");
       return;
     }
+    manualSyncRunning.current=true;
     setSyncState("syncing");
     setSyncError(undefined);
     try {
@@ -3540,7 +3520,7 @@ function UnlockedApp() {
       console.error(reason);
       setSyncError(reason instanceof Error?reason.message:String(reason));
       setSyncState("error");
-    }
+    }finally{manualSyncRunning.current=false;}
   }
 
   async function applyMessageAction(messageId:string, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
@@ -3560,67 +3540,14 @@ function UnlockedApp() {
   }
 
   function handleQueuedSend(info: QueuedSendInfo) {
-    const dueAt = new Date(info.sendAt).getTime();
-    setSendFeedback({
-      state:"queued",
-      title:"Mensagem na fila",
-      detail:dueAt>Date.now()+1500?`Agendada para ${new Date(dueAt).toLocaleString()}.`:"Aguardando o momento de envio.",
-      id:info.id,
-    });
-    if (info.canUndo) {
-      setUndoSend({ id: info.id, expiresAt: dueAt });
-    }
-
-    const wait = Math.max(0, dueAt - Date.now() + 150);
-    if (wait <= 60_000) {
-      window.setTimeout(() => {
-        setUndoSend((current) => current?.id === info.id ? null : current);
-        setSendFeedback({state:"sending",title:"Enviando",detail:"Conectando ao servidor SMTP...",id:info.id});
-        void bridge.flushOutbox()
-          .then(async(result)=>{
-            const queue=await bridge.listQueue();
-            const pending=queue.find((operation)=>operation.id===info.id);
-            if(pending?.payload._deliveryState==="delivery_unknown"){
-              setSendFeedback({state:"error",title:"Entrega não confirmada",detail:"A mensagem foi preservada sem reenvio automático. Confira a pasta Enviados antes de tentar novamente.",id:info.id});
-            }else if(pending?.payload._deliveryState==="account_missing"){
-              setSendFeedback({state:"error",title:"Conta de envio não encontrada",detail:"A mensagem foi preservada na fila de falhas.",id:info.id});
-            }else if(pending?.payload._deliveryState==="retry_exhausted"){
-              setSendFeedback({state:"error",title:"Limite de tentativas atingido",detail:"A mensagem foi preservada na fila de falhas. Revise as configurações da conta.",id:info.id});
-            }else if(pending){
-              setSendFeedback({
-                state:pending.attempts>0?"error":"queued",
-                title:pending.attempts>0?"Envio não aceito":"Mensagem na fila",
-                detail:pending.attempts>0
-                  ? `O SMTP não aceitou o envio. Nova tentativa agendada · tentativa ${pending.attempts}.`
-                  : "A mensagem continua aguardando na fila.",
-                id:info.id,
-              });
-            }else if(result.sentOperationIds?.includes(info.id)){
-              const refreshed=await bridge.listCachedMessages(unified?undefined:activeAccount?.id).catch(()=>null);
-              if(refreshed) setMessages(refreshed);
-              const warning=result.sentCopyWarnings.find((value)=>value.includes(info.accountId))??result.sentCopyWarnings[0];
-              setSendFeedback({
-                state:"accepted",
-                title:warning?"Aceito pelo SMTP · Enviados pendente":"Aceito pelo SMTP",
-                detail:warning
-                  ? `O envio foi aceito, mas a pasta Enviados ainda não confirmou a cópia: ${warning}`
-                  : "O servidor aceitou a mensagem e o Seven Mail atualizou a cópia em Enviados. Isso não confirma leitura nem entrega final.",
-                id:info.id,
-              });
-            }else{
-              setSendFeedback({state:"queued",title:"Estado do envio não confirmado",detail:"Não foi possível confirmar o resultado desta mensagem. Confira Enviados antes de reenviar.",id:info.id});
-            }
-          })
-          .catch((reason)=>{
-            setSendFeedback({
-              state:"error",
-              title:"Falha no envio",
-              detail:reason instanceof Error?reason.message:String(reason),
-              id:info.id,
-            });
-          });
-      }, wait);
-    }
+    const dueAt=Date.parse(info.sendAt);
+    setSendFeedback({state:"queued",title:"Mensagem na fila",detail:Number.isFinite(dueAt)&&dueAt>Date.now()+1500?`Agendada para ${new Date(dueAt).toLocaleString()}`:"Aguardando envio pelo SMTP.",id:info.id});
+    if(info.canUndo&&Number.isFinite(dueAt))setUndoSend({id:info.id,expiresAt:dueAt});
+    // One wake-up timer for the earliest due item. The periodic worker handles
+    // later schedules and retry backoff; no per-message popups or flush loops.
+    const wake=Number.isFinite(dueAt)?dueAt+150:Date.now();
+    setOutboxWakeAt(current=>current===undefined? wake:Math.min(current,wake));
+    void bridge.listQueue().then(queue=>setOutboxSummary(summarizeQueue(queue))).catch(()=>undefined);
   }
 
   async function undoQueuedSend() {
@@ -3630,6 +3557,9 @@ function UnlockedApp() {
     const cancelled=await bridge.cancelOperation(current.id).catch(() => false);
     if(cancelled){
       setSendFeedback({state:"queued",title:"Envio cancelado",detail:"A mensagem foi removida da fila local.",id:current.id});
+      void bridge.listQueue().then(queue=>setOutboxSummary(summarizeQueue(queue))).catch(()=>undefined);
+    }else{
+      setSendFeedback({state:"error",title:"Cancelamento não confirmado",detail:"O envio pode já ter começado. Confira a caixa de saída e Enviados antes de repetir.",id:current.id});
     }
   }
 
@@ -3699,7 +3629,19 @@ function UnlockedApp() {
         <div className="product"><strong>Seven Mail</strong><span>{NAV.find(n=>n.id===section)?.label}</span></div>
         <label className="search"><Icon name="search" size={17}/><input list="seven-mail-search-suggestions" value={search} onFocus={()=>setGlobalSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setGlobalSearchOpen(true);}} onKeyDown={e=>{if(e.key==="Enter"){commitSearchHistory();setGlobalSearchOpen(true);}else if(e.key==="Escape"){setGlobalSearchOpen(false);}}} placeholder="Pesquisar em todo o Seven Mail..."/><kbd>Ctrl K</kbd></label><datalist id="seven-mail-search-suggestions">{searchSuggestions.map((value)=><option value={value} key={value}/>)}</datalist>{section==="mail"&&search.trim()&&<button className="icon-button save-search-button" title="Salvar pesquisa" aria-label="Salvar pesquisa" onClick={()=>void saveCurrentSearch()}><Icon name="star" size={17}/></button>}
         {lockConfigured&&<div className="top-actions">{lockConfigured&&<button className="icon-button" title="Bloquear agora" onClick={()=>void lockNativeApp().catch((error)=>window.alert(String(error)))}><Icon name="lock" size={17}/></button>}</div>}
-        <span className="mail-sync-announcement" role="status" aria-live="polite" aria-atomic="true" title={syncError??(lastSyncAt?`Última sincronização confirmada: ${new Date(lastSyncAt).toLocaleString()}`:"Nenhuma sincronização confirmada nesta sessão")}>{profileAccounts.length===0?"Sem conta":syncState==="syncing"?"Sincronizando":syncState==="error"?"Falha na sincronização":syncState==="offline"?"Offline":syncState==="synced"?(lastSyncAt?`Sincronizado ${new Date(lastSyncAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}`:"Sincronizado"):"Não verificado"}</span>
+        <details className="mail-transfer-status">
+          <summary title="Progresso de envio e recebimento" aria-label="Progresso de envio e recebimento"><Icon name={syncState==="error"||outboxSummary.failed||sendFeedback?.state==="error"?"shield":"refresh"} size={15}/><span>{syncState==="offline"?"Offline":syncState==="error"||outboxSummary.failed||outboxSummary.retry||sendFeedback?.state==="error"?"Atenção":outboxBusy||syncState==="syncing"?"Atualizando":outboxSummary.pending?"Na fila":profileAccounts.length?"Enviar/Receber":"Sem conta"}</span></summary>
+          <div className="mail-transfer-details">
+            <b>Envio e recebimento</b>
+            <small>{syncState==="syncing"?"Recebendo mensagens em segundo plano":syncState==="error"?"Falha na sincronização":syncState==="offline"?"Sem conexão":lastSyncAt?`Última sincronização: ${new Date(lastSyncAt).toLocaleString()}`:"Sincronização ainda não confirmada"}</small>
+            {syncError&&<p className="transfer-error">{syncError}</p>}
+            <small>{outboxBusy?"Enviando pela caixa de saída · ":""}{outboxSummary.pending} na fila · {outboxSummary.retry} em nova tentativa · {outboxSummary.failed} com falha</small>
+            {outboxSummary.uncertain>0&&<p className="transfer-error">{outboxSummary.uncertain} envio(s) sem confirmação. Confira Enviados antes de reenviar.</p>}
+            {sendFeedback&&<div className="transfer-feedback-detail"><b>{sendFeedback.title}</b><small>{sendFeedback.detail}</small></div>}
+            <button type="button" className="secondary" disabled={manualSyncRunning.current||scheduledSyncRunning.current||!profileAccounts.length} onClick={()=>void syncNow(true)}><Icon name="refresh" size={14}/> Enviar/receber agora</button>
+          </div>
+        </details>
+        {undoSend&&<button type="button" className="secondary transfer-undo" onClick={()=>void undoQueuedSend()} title="Cancelar envio pendente">Desfazer envio</button>}
         <button type="button" className="icon-button theme-toggle" title={effectiveTheme==="dark"?"Ativar tema claro":"Ativar tema escuro"} aria-label="Alternar tema escuro" aria-pressed={effectiveTheme==="dark"} onClick={toggleTheme}><Icon name={effectiveTheme==="dark"?"sun":"moon"} size={19}/></button>
         <button type="button" className="gemini-trigger" aria-label="Google Gemini" title="Google Gemini" aria-expanded={geminiOpen} aria-haspopup="dialog" disabled={geminiConnectionMode!==null} onClick={()=>{if(geminiOpen)setGeminiOpen(false);else setGeminiConnectionMode("connect");}}><GeminiMark/><span>Gemini</span></button>
         {globalSearchOpen&&search.trim()&&<div className="global-search-popover">
@@ -3722,8 +3664,6 @@ function UnlockedApp() {
     </main>
     {geminiConnectionMode&&<GeminiConnectionDialog mode={geminiConnectionMode} onConnected={openConnectedGemini} onClose={()=>setGeminiConnectionMode(null)} onPreferences={()=>{setGeminiConnectionMode(null);setGeminiPreferencesRequest(value=>value+1);}}/>}
     {composeOpen&&<Composer accounts={profileAccounts} signatures={signatures} initialAccountId={composeAccount?.id} initialDraft={draftToOpen} settings={settings} onClose={closeComposer} onQueued={(info)=>{handleQueuedSend(info);void refreshDrafts();}}/>}
-    {undoSend&&<div className="undo-send" role="status"><span><Icon name="send" size={16}/><b>Mensagem na fila</b><small>Envio em instantes</small></span><button onClick={()=>void undoQueuedSend()}>Desfazer</button></div>}
-    {sendFeedback&&!undoSend&&<div className={"send-feedback "+sendFeedback.state} role="status" aria-live="polite"><span><Icon name={sendFeedback.state==="error"?"x":"send"} size={16}/><b>{sendFeedback.title}</b><small>{sendFeedback.detail}</small></span><button className="icon-button" aria-label="Fechar status de envio" onClick={()=>setSendFeedback(null)}><Icon name="x" size={13}/></button></div>}
     {accountOpen&&<AddAccountModal onClose={()=>setAccountOpen(false)} onAdded={account=>{setAccounts(v=>[...v,account]);setActiveId(account.id);void pushCloudAccount(account).catch(()=>undefined);}}/>}
     <QuickNotificationStack
       messages={quickNotifications}
