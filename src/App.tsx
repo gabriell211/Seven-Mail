@@ -2586,45 +2586,41 @@ function UnlockedApp() {
 
   const externalOpenRef=useRef(handleExternalOpen);
   externalOpenRef.current=handleExternalOpen;
+  const recentOpenRequests=useRef(new Map<string,number>());
   useEffect(()=>{
-    if(!bootReady || launchMessageId || externalOpenInitialized.current) return;
-    externalOpenInitialized.current=true;
+    if(!bootReady||launchMessageId)return;
     let disposed=false;
     let unlistenDesktop:(()=>void)|undefined;
     let unlistenDeep:(()=>void)|undefined;
-
+    const dispatch=async(request:string)=>{
+      if(disposed)return;
+      const now=Date.now();
+      for(const [value,at] of recentOpenRequests.current)if(now-at>2000)recentOpenRequests.current.delete(value);
+      if(recentOpenRequests.current.has(request))return;
+      recentOpenRequests.current.set(request,now);
+      await externalOpenRef.current(request).catch(console.error);
+    };
     const register=async()=>{
-      const initial=await bridge.initialOpenRequests().catch(()=>[]);
-      for(const request of initial){
-        if(disposed) return;
-        await externalOpenRef.current(request).catch(console.error);
-      }
-
-      const current=await getCurrent().catch(()=>null);
-      for(const request of current??[]){
-        if(disposed) return;
-        await externalOpenRef.current(request).catch(console.error);
-      }
-
-      unlistenDesktop=await listen<string[]>("seven-mail:desktop-open",(event)=>{
-        for(const request of event.payload){
-          void externalOpenRef.current(request).catch(console.error);
-        }
+      const desktop=await listen<string[]>("seven-mail:desktop-open",event=>{
+        for(const request of event.payload)void dispatch(request);
       });
-
-      unlistenDeep=await onOpenUrl((urls)=>{
-        for(const request of urls){
-          void externalOpenRef.current(request).catch(console.error);
-        }
-      });
+      if(disposed){desktop();return;}
+      unlistenDesktop=desktop;
+      const deep=await onOpenUrl(urls=>{
+        for(const request of urls)void dispatch(request);
+      }).catch(()=>undefined);
+      if(disposed){deep?.();return;}
+      unlistenDeep=deep;
+      if(!externalOpenInitialized.current){
+        const initial=await bridge.initialOpenRequests().catch(()=>[]);
+        const current=await getCurrent().catch(()=>null);
+        if(disposed)return;
+        externalOpenInitialized.current=true;
+        for(const request of new Set([...initial,...(current??[])]))await dispatch(request);
+      }
     };
-
-    void register();
-    return ()=>{
-      disposed=true;
-      unlistenDesktop?.();
-      unlistenDeep?.();
-    };
+    void register().catch(console.error);
+    return()=>{disposed=true;unlistenDesktop?.();unlistenDeep?.();};
   },[bootReady,launchMessageId]);
 
   useEffect(()=>{
