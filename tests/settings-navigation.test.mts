@@ -43,3 +43,14 @@ test("rainbow slider is mounted only in custom mode; brightness and saturation s
  assert.ok(ui.includes('aria-expanded={custom} onClick={chooseCustom}'));
  assert.ok(ui.includes('["saturation","Intensidade da cor"],["lightness","Brilho do destaque"]'));
 });
+
+test("app accent is applied globally, including the startup and lock screen decoration",()=>{
+ const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+ const main=readFileSync(new URL("../src/main.tsx",import.meta.url),"utf8");
+ const css=readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
+ assert.ok(app.includes("applyAccent(settings.accentColor)"));
+ assert.ok(main.includes("applyAccent(savedAccent())"));
+ for(const {hue} of ACCENT_PRESETS)assert.notEqual(accentTokens({hue,saturation:70,lightness:60}).selected,accentTokens({hue:(hue+60)%360,saturation:70,lightness:60}).selected);
+ assert.equal(new Set(ACCENT_PRESETS.map(({hue})=>accentTokens({hue,saturation:70,lightness:60}).action)).size,ACCENT_PRESETS.length);
+ for(const fixed of ["rgba(111,96,244,.14)","rgba(103,87,230,.2)","rgba(103,87,230,.16)","rgba(55,45,115,.1)","rgba(55,45,115,.07)","rgba(110,82,255,.12)","rgba(115,87,255,.16)","rgba(104,77,255,.15)","rgba(113,83,255,.16)","background:linear-gradient(145deg,#ece9ff,#d9d4ff);color:#6254d9","background:#302c50;color:#c6beff"])assert.ok(!css.includes(fixed),fixed);
+});
