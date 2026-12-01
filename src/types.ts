@@ -150,6 +150,8 @@ export interface ShortcutBindings {
 
 export interface AppSettings {
   theme: ThemeMode;
+  accentColor?: { hue:number; saturation:number; lightness:number };
+  accentSelectionMode?: "preset" | "custom";
   readingPane: ReadingPane;
   compact: boolean;
   previewLines: 1 | 2;

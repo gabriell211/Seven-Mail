@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-export type IconName = "mail"|"calendar"|"people"|"check"|"note"|"rule"|"settings"|"search"|"plus"|"inbox"|"send"|"draft"|"archive"|"trash"|"spam"|"star"|"flag"|"paperclip"|"refresh"|"chevron"|"more"|"reply"|"forward"|"filter"|"cloud"|"shield"|"moon"|"sun"|"x"|"userplus"|"clock"|"lock"|"pin"|"upload"|"download"|"copy"|"volume"|"expand"|"mic"|"speaking"|"image"|"arrow-up"|"stop";
+export type IconName = "mail"|"calendar"|"people"|"check"|"note"|"rule"|"settings"|"search"|"plus"|"inbox"|"send"|"draft"|"archive"|"trash"|"spam"|"star"|"flag"|"paperclip"|"refresh"|"chevron"|"more"|"reply"|"forward"|"filter"|"cloud"|"shield"|"moon"|"sun"|"x"|"userplus"|"clock"|"lock"|"pin"|"upload"|"download"|"copy"|"volume"|"expand"|"mic"|"speaking"|"image"|"arrow-up"|"stop"|"monitor"|"eye"|"eyedropper"|"database"|"puzzle"|"certificate"|"info"|"pencil";
 
 const paths: Record<IconName, string[]> = {
   mail:["M4 6h16v12H4z","m4 7 8 6 8-6"], calendar:["M5 5h14v14H5z","M8 3v4M16 3v4M5 9h14"],
@@ -31,6 +31,14 @@ const paths: Record<IconName, string[]> = {
   image:["M4 4h16v16H4z","M8 9a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0Z","m4 17 5-5 4 4 3-3 4 4"],
   "arrow-up":["M12 19V5","m6 11 6-6 6 6"],
   stop:["M7 7h10v10H7z"],
+  monitor:["M3 4h18v13H3z","M12 17v4M8 21h8"],
+  eye:["M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z","M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"],
+  eyedropper:["m14 6 4 4M15 3l6 6-3 3-6-6z","m13 8-9 9v3h3l9-9"],
+  database:["M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0Z","M4 6v6a8 3 0 0 0 16 0V6","M4 12v6a8 3 0 0 0 16 0v-6"],
+  puzzle:["M9 3H4v6h3a2 2 0 1 1 0 4H4v7h6v-3a2 2 0 1 1 4 0v3h6v-7h-3a2 2 0 1 1 0-4h3V3h-6v3a2 2 0 1 1-4 0V3Z"],
+  certificate:["M12 3a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z","m8 14-2 7 6-3 6 3-2-7"],
+  info:["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20Z","M12 11v5M12 7h.01"],
+  pencil:["m4 16 12-12 4 4L8 20H4z","m14 6 4 4"],
   mic:["M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z","M5 11a7 7 0 0 0 14 0","M12 18v3","M9 21h6"]
 };
 

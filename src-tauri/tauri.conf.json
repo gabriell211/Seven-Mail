@@ -15,8 +15,9 @@
         "title": "Seven Mail",
         "width": 1440,
         "height": 900,
-        "minWidth": 980,
-        "minHeight": 680,
+        "minWidth": 640,
+        "minHeight": 420,
+        "preventOverflow": true,
         "center": true,
         "resizable": true
       }
