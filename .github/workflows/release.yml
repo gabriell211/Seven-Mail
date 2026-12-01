@@ -165,16 +165,16 @@ jobs:
           releaseBody: |
             Seven Mail v__VERSION__
 
-            Novidades da v1.0.8:
-            - Anexos recebidos exibidos acima do corpo do e-mail, com miniaturas, tamanho e opções de visualização e salvamento.
-            - Correção da seleção de mensagens com identidade por conta e ID, protegendo contra alterações assíncronas indevidas.
-            - Envio e recebimento silenciosos, fila consolidada, sincronização incremental em segundo plano, prioridade para a caixa ativa e reconexão.
-            - Notificações nativas do Windows com remetente, assunto, prévia, avatar circular e ação Ignorar; agrupamento de novas mensagens.
-            - Gemini acompanha a conta ativa, pesquisa e-mails relevantes no cache local e utiliza a mensagem selecionada.
-            - Criação de rascunhos por linguagem natural, com aprovação e abertura no compositor rico. Nenhum envio automático.
-            - Campo de conversa unificado, com anexos e solicitações criativas sem seletor de modos.
+            Novidades da v1.0.9:
+            - Configurações organizadas em 13 categorias, com pesquisa e navegação lateral.
+            - Personalização de cores com pré-visualização em tempo real, seis opções de cor, tonalidade personalizada, intensidade e brilho.
+            - Preferências de cor persistentes e aplicadas globalmente, preservando cores semânticas e logotipos.
+            - Adaptação nativa a resolução, DPI, área útil, redimensionamento e mudanças de monitor.
+            - Correções de seleção de mensagens, identidade do painel de leitura e ações rápidas.
+            - Filtros de mensagens consistentes e contagem de não lidas sincronizada com a lista.
+            - Compositor responsivo, com quebra de texto e ações de envio acessíveis.
 
-            A aparência final das notificações depende do Windows. A homologação visual no aplicativo instalado e a validação com uma chave Gemini real permanecem pendentes. A geração de imagens depende da disponibilidade e da cota da API. A compatibilidade PST mantém as limitações documentadas anteriormente.
+            CI e homologação automatizada são exigidos para a publicação. A conferência visual no aplicativo instalado permanece necessária; dados do monitor indisponíveis pela API são identificados como tais.
 
             Windows:
             - MSI
@@ -191,8 +191,8 @@ jobs:
           prerelease: false
           args: --bundles ${{ matrix.bundles }}
 
-  publish-v108:
-    name: Publish verified v1.0.8
+  publish-v109:
+    name: Publish verified v1.0.9
     needs: release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -209,12 +209,14 @@ jobs:
         run: |
           set -euo pipefail
           tag="$(tr -d '\r\n' < .github/release-trigger)"
-          if [[ "$tag" != v1.0.8 ]]; then
-            echo "Automatic publication is scoped to the requested v1.0.8."
+          if [[ "$tag" != v1.0.9 ]]; then
+            echo "Automatic publication is scoped to the requested v1.0.9."
             exit 0
           fi
           version="$(jq -r .version src-tauri/tauri.conf.json)"
           [[ "v$version" == "$tag" ]]
+          [[ "$(jq -r .version package.json)" == "$version" ]]
+          [[ "$(jq -r '.packages[""].version' package-lock.json)" == "$version" ]]
           # Require successful CI on exactly the source revision built above.
           passed=0
           for attempt in $(seq 1 80); do
