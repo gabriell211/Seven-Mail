@@ -1,7 +1,7 @@
 import { useEffect,useRef,useState,type ReactNode } from "react";
 import type { AppSettings } from "../types";
 import { Icon,type IconName } from "../icons";
-import { ACCENT_PRESETS,accentHex,normalizeAccent } from "../lib/accent-theme.ts";
+import { ACCENT_PRESETS,accentHex,normalizeAccent,accentSelectionMode } from "../lib/accent-theme.ts";
 import { BrandLogo } from "./BrandLogo";
 const CATEGORIES=[
  ["general","Geral","settings","Menu lateral, atalhos de teclado e integração com o sistema.","desktop inicialização exclusão cliente padrão menu teclado"],
@@ -49,11 +49,25 @@ export function AppearanceSettings({settings,onChange}:{settings:AppSettings;onC
  const hueRef=useRef<HTMLInputElement>(null);
  const set=<K extends keyof AppSettings>(key:K,value:AppSettings[K])=>onChange({...settings,[key]:value});
  const change=(value:Partial<typeof color>)=>set("accentColor",{...color,...value});
- const preset=ACCENT_PRESETS.find(item=>item.hue===color.hue);
+ const custom=accentSelectionMode(settings.accentColor,settings.accentSelectionMode)==="custom";
+ const preset=custom?undefined:ACCENT_PRESETS.find(item=>item.hue===color.hue);
+ const focusCustomHue=useRef(false);
+ useEffect(()=>{
+  if(custom&&focusCustomHue.current){focusCustomHue.current=false;hueRef.current?.focus();}
+ },[custom]);
+ function chooseCustom(){
+  if(custom){hueRef.current?.focus();return;}
+  focusCustomHue.current=true;
+  onChange({...settings,accentColor:color,accentSelectionMode:"custom"});
+ }
+ function choosePreset(hue:number){
+  focusCustomHue.current=false;
+  onChange({...settings,accentColor:{...color,hue},accentSelectionMode:"preset"});
+ }
  return <div className="appearance-layout"><div className="appearance-column">
  <article className="appearance-card color-customization"><h3>Personalização de cores</h3><p>Defina a cor de destaque do Seven Mail e veja o resultado em tempo real.</p><h4>Cor de destaque</h4>
- <div className="accent-presets">{ACCENT_PRESETS.map(item=><button key={item.hue} type="button" aria-pressed={preset?.hue===item.hue} onClick={()=>change({hue:item.hue})}><i style={{background:accentHex({hue:item.hue,saturation:85,lightness:55})}}>{preset?.hue===item.hue&&<Icon name="check" size={15}/>}</i>{item.name}</button>)}<button type="button" className="accent-custom" aria-pressed={!preset} onClick={()=>hueRef.current?.focus()}><Icon name="eyedropper" size={23}/><span>Personalizada</span></button></div>
- <div className="accent-hue-row"><label>Ajuste da cor (personalizada)<input ref={hueRef} className="hue-slider" aria-label="Matiz da cor" type="range" min={0} max={360} value={color.hue} onChange={e=>change({hue:Number(e.target.value)})}/></label><div><span>Cor selecionada</span><div className="accent-sample"><i style={{background:accentHex(color)}}/><span><b>{preset?.name==="Roxo"?"Roxo Nebulosa":preset?.name||"Personalizada"}</b><small>{accentHex(color).toUpperCase()}</small></span></div></div></div>
+ <div className="accent-presets">{ACCENT_PRESETS.map(item=><button key={item.hue} type="button" aria-pressed={preset?.hue===item.hue} onClick={()=>choosePreset(item.hue)}><i style={{background:accentHex({hue:item.hue,saturation:85,lightness:55})}}>{preset?.hue===item.hue&&<Icon name="check" size={15}/>}</i>{item.name}</button>)}<button type="button" className="accent-custom" aria-pressed={custom} aria-expanded={custom} onClick={chooseCustom}><Icon name="eyedropper" size={23}/><span>Personalizada</span></button></div>
+ <div className={custom?"accent-hue-row":"accent-hue-row preset-color-row"}>{custom&&<label>Ajuste da cor (personalizada)<input ref={hueRef} className="hue-slider" aria-label="Matiz da cor" type="range" min={0} max={360} value={color.hue} onChange={e=>change({hue:Number(e.target.value)})}/></label>}<div><span>Cor selecionada</span><div className="accent-sample"><i style={{background:accentHex(color)}}/><span><b>{preset?.name==="Roxo"?"Roxo Nebulosa":preset?.name||"Personalizada"}</b><small>{accentHex(color).toUpperCase()}</small></span></div></div></div>
  {([["saturation","Intensidade da cor"],["lightness","Brilho do destaque"]] as const).map(([key,label])=><label className="accent-slider" key={key}><span>{label}</span><div><input type="range" min={0} max={100} style={{background:`linear-gradient(to right,var(--custom-accent) ${color[key]}%,var(--muted2) ${color[key]}%)`}} value={color[key]} onChange={e=>change({[key]:Number(e.target.value)})}/><output>{color[key]}%</output></div></label>)}
  </article>
  <div className="appearance-controls">

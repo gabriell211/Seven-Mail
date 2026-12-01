@@ -1,10 +1,17 @@
 export type AccentColor={hue:number;saturation:number;lightness:number};
+export type AccentSelectionMode="preset"|"custom";
 export const DEFAULT_ACCENT:AccentColor={hue:260,saturation:70,lightness:60};
 export const ACCENT_PRESETS=[{name:"Roxo",hue:260},{name:"Azul",hue:215},{name:"Ciano",hue:185},{name:"Verde",hue:142},{name:"Rosa",hue:330},{name:"Laranja",hue:25}] as const;
 const bounded=(v:unknown,max:number,fallback:number)=>typeof v==="number"&&Number.isFinite(v)?Math.min(max,Math.max(0,Math.round(v))):fallback;
 export function normalizeAccent(value:unknown):AccentColor{
  const v=value&&typeof value==="object"?value as Partial<AccentColor>:{};
  return {hue:bounded(v.hue,360,260),saturation:bounded(v.saturation,100,70),lightness:bounded(v.lightness,100,60)};
+}
+/** Keep the explicit custom selection even when its hue equals a preset. */
+export function accentSelectionMode(value:unknown,mode:unknown):AccentSelectionMode{
+ const color=normalizeAccent(value);
+ if(mode==="custom")return "custom";
+ return ACCENT_PRESETS.some(item=>item.hue===color.hue)?"preset":"custom";
 }
 export function accentHex(value:AccentColor):string{
  const {hue,saturation,lightness}=normalizeAccent(value),s=saturation/100,l=lightness/100;

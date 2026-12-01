@@ -1476,3 +1476,6 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .appearance-controls>label{min-height:48px}
 @container settings-content (max-width:970px){.appearance-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"colors" "preview" "controls" "display"}.settings-section>.settings-row{grid-template-columns:minmax(0,1fr)}}
 @container settings-content (max-width:520px){.accent-presets{grid-template-columns:repeat(4,minmax(0,1fr))}.accent-hue-row{grid-template-columns:minmax(0,1fr)}.appearance-controls>label{grid-template-columns:minmax(0,1fr)}.appearance-card{padding:13px}}
+
+/* The rainbow control exists only in custom mode; keep the color sample visible. */
+.accent-hue-row.preset-color-row{grid-template-columns:minmax(0,1fr);margin-bottom:12px}
