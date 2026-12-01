@@ -498,7 +498,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
   const [quickFilter,setQuickFilter] = useState<MailQuickFilter>("all");
   const [readingToolsOpen,setReadingToolsOpen]=useState(false);
   const [immersiveOpen,setImmersiveOpen]=useState(false);
-  useEffect(()=>{setReadingToolsOpen(false);setImmersiveOpen(false);},[selectedId]);
+  useEffect(()=>{setReadingToolsOpen(false);setImmersiveOpen(false);setDetails(null);},[selectedId]);
   const [sort,setSort] = useState<"newest"|"oldest"|"sender"|"subject"|"unread"|"size"|"status">("newest");
   const [focusTab,setFocusTab] = useState<InboxTab>("all");
   const [conversationView,setConversationView] = useState(false);
@@ -708,15 +708,15 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
       onPointerDown={(event)=>{if(event.pointerType!=="mouse"||event.button===0)swipeStartRef.current={id:key,x:event.clientX,y:event.clientY};}}
       onPointerCancel={()=>{swipeStartRef.current=null;}}
       onPointerUp={(event)=>{const start=swipeStartRef.current;swipeStartRef.current=null;if(!start||start.id!==key)return;const dx=event.clientX-start.x;const dy=event.clientY-start.y;if(Math.abs(dx)<72||Math.abs(dx)<Math.abs(dy)*1.35)return;event.preventDefault();event.stopPropagation();void act(message,dx>0?"archive":"delete");}}
-      onKeyDown={(event)=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();selectMessage(message);}}}
+      onKeyDown={(event)=>{if(event.target===event.currentTarget&&(event.key==="Enter"||event.key===" ")){event.preventDefault();selectMessage(message);}}}
       style={accent?{borderLeftColor:accent}:undefined}
       className={"message swipeable "+(accent?"conditional ":"")+(selectedRow?"selected ":"")+(unread?"unread ":"")+(message.isPhishing?"phishing ":"")+(message.isImportant?"important ":"")+(isBlocked(message)?"blocked ":"")}
       onClick={()=>selectMessage(message)}
     >
       {settings.showSenderPhotos!==false&&<span className="avatar" aria-hidden="true">{sender[0].toUpperCase()}</span>}
       <span className="message-copy"><span className="message-meta">{unread&&<i className="message-unread-dot" aria-hidden="true"/>}<b>{sender}</b><time>{new Date(message.receivedAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</time></span><strong>{message.subject||"(sem assunto)"}{conversationView&&(conversationCounts.get(conversationKey(message))??0)>1&&<em className="conversation-count"> {conversationCounts.get(conversationKey(message))}</em>}</strong><small>{message.preview}</small>{message.categories.length>0&&<span className="message-category-dots" aria-label={`Categorias: ${message.categories.join(", ")}`}>{message.categories.slice(0,4).map(name=>{const category=categories.find(item=>item.name===name);return <i key={name} title={name} style={{background:category?.color||"#888"}}/>;})}</span>}</span>
-      <span className="message-indicators" aria-hidden="true">{message.isImportant&&<Icon name="star" size={13}/>} {message.isMuted&&<Icon name="moon" size={13}/>} {message.isPinned&&<Icon name="pin" size={13}/>} {message.hasAttachments&&<Icon name="paperclip" size={14}/>}</span>
-      <span className="message-quick-actions" aria-label="Ações rápidas">{(settings.quickActions??["archive","flag","read"]).map((action)=><button type="button" title={action} aria-label={action} key={action} onClick={(event)=>runQuickAction(event as unknown as MouseEvent,message,action)}><Icon name={quickActionIcon(action)} size={12}/></button>)}</span>
+      <span className="message-row-controls"><span className="message-indicators" aria-hidden="true">{message.isImportant&&<Icon name="star" size={13}/>} {message.isMuted&&<Icon name="moon" size={13}/>} {message.isPinned&&<Icon name="pin" size={13}/>} {message.hasAttachments&&<Icon name="paperclip" size={14}/>}</span>
+      <span className="message-quick-actions" aria-label="Ações rápidas">{(settings.quickActions??["archive","flag","read"]).map((action)=><button type="button" title={action} aria-label={action} key={action} onClick={(event)=>runQuickAction(event as unknown as MouseEvent,message,action)}><Icon name={quickActionIcon(action)} size={12}/></button>)}</span></span>
     </div>;
   }
 
@@ -933,7 +933,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
       }
     </section>
 
-    <section className="reading-pane">
+    <section className="reading-pane" key={selected?messageKey(selected):"empty"}>
       {selected ? <>
         <header className="reading-header reading-compact-header"><h1>{selected.subject||"(sem assunto)"}</h1></header>
         <div className="reading-sender-row">
@@ -976,7 +976,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
         </div>
         {categories.length>0&&<div className="message-categories">{categories.map(category=>{const active=selected.categories.includes(category.name);return <button key={category.id} className={active?"category-chip active":"category-chip"} onClick={()=>onToggleCategory(selected,category)}><i style={{background:category.color}}/>{category.name}</button>;})}</div>}
         {readingToolsOpen&&activeAccount&&folders.length>1&&<div className="move-folder-row"><span>Organizar</span>{onMoveToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onMoveToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Mover para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}{onCopyToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onCopyToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Copiar para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}</div>}
-        <SafeMessageBody message={selected} settings={settings} onAllowRemote={onAllowRemoteContent} beforeBody={selected.hasAttachments ? <ReceivedAttachments key={JSON.stringify([selected.accountId,selected.id])} message={selected} canCopy={canCopy}/> : undefined}/>
+        <SafeMessageBody key={messageKey(selected)} message={selected} settings={settings} onAllowRemote={onAllowRemoteContent} beforeBody={selected.hasAttachments ? <ReceivedAttachments key={JSON.stringify([selected.accountId,selected.id])} message={selected} canCopy={canCopy}/> : undefined}/>
         {providerPolicy&&(providerPolicy.sensitivityLabelId||!providerPolicy.reactionsAllowed||!providerPolicy.canForward||!providerPolicy.canCopy)&&<div className="provider-policy-banner"><Icon name="shield" size={14}/><div><b>Política do provedor aplicada</b><span>{providerPolicy.sensitivityLabelId?`Rótulo ${providerPolicy.sensitivityLabelId}. `:""}{!providerPolicy.canForward?"Encaminhamento bloqueado. ":""}{!providerPolicy.canCopy?"Cópia bloqueada. ":""}{!providerPolicy.reactionsAllowed?"Reações desativadas pelo remetente/servidor.":""}</span></div></div>}
         {readingToolsOpen&&providerPolicy?.reactionsAllowed!==false&&folder.role!=="sent"&&<div className="message-reactions" aria-label="Reagir à mensagem">
           {["👍","❤️","😂","🎉","😮","🙏"].map((emoji)=><button key={emoji} disabled={reactionBusy} title={`Reagir com ${emoji}`} onClick={()=>{setReactionBusy(true);void bridge.sendMessageReaction(selected.accountId,selected.id,emoji).then(()=>window.alert(`Reação ${emoji} enviada.`)).catch((reason)=>window.alert(reason instanceof Error?reason.message:String(reason))).finally(()=>setReactionBusy(false));}}>{emoji}</button>)}
