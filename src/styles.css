@@ -16,10 +16,10 @@
   --green:#69d8aa;--success-text:#84e1b5;--danger-text:#ff9caa;--warning-text:#f5c77b;
   --shadow:0 16px 48px rgba(0,0,0,.26)
 }
-*{box-sizing:border-box}html,body,#root{margin:0;height:100%;min-height:100vh;min-width:980px}body{overflow:hidden;background:var(--bg);color:var(--text);zoom:var(--ui-scale,1)}
+*{box-sizing:border-box}html,body,#root{margin:0;height:100%;min-height:0;min-width:0}body{overflow:hidden;background:var(--bg);color:var(--text);zoom:var(--ui-scale,1)}
 button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line2);border:3px solid transparent;background-clip:padding-box;border-radius:999px}
-.app-shell{height:calc(100vh / var(--ui-scale,1));min-height:0;display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:radial-gradient(circle at 5% -5%,rgba(111,96,244,.14),transparent 24%),radial-gradient(circle at 95% 15%,rgba(67,130,255,.07),transparent 20%),var(--bg)}
+.app-shell{width:calc(100vw / var(--ui-scale,1));height:calc(100vh / var(--ui-scale,1));min-height:0;display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:radial-gradient(circle at 5% -5%,rgba(111,96,244,.14),transparent 24%),radial-gradient(circle at 95% 15%,rgba(67,130,255,.07),transparent 20%),var(--bg)}
 .nav-rail{border-right:1px solid var(--line);background:color-mix(in srgb,var(--solid) 84%,transparent);backdrop-filter:blur(24px);display:flex;flex-direction:column;align-items:center;padding:16px 9px;z-index:3}
 .rail-brand{width:52px;height:52px;border-radius:17px;display:grid;place-items:center;background:color-mix(in srgb,var(--solid) 92%,transparent);border:1px solid var(--line);box-shadow:0 10px 30px rgba(19,65,150,.08)}
 .brand-logo{display:inline-flex;align-items:center;justify-content:center;flex:none}
@@ -1357,3 +1357,35 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .received-attachment-preview{margin-top:8px}
 @media(max-width:520px){.received-attachment-card{width:100%}}
 @media print{.received-attachment-menu,.received-attachment-preview{display:none!important}}
+
+/* Native client-area breakpoints (logical pixels after the user's UI zoom).
+   Keep the OS DPI independent from the application's accessibility scale. */
+@media screen{
+  :root[data-desktop-layout="compact"] .mail-layout.reading-right{grid-template-columns:clamp(145px,19%,200px) minmax(0,36%) minmax(0,1fr)}
+  :root[data-desktop-layout="compact"] .topbar,:root[data-desktop-layout="narrow"] .topbar{gap:8px;padding-inline:10px}
+  :root:is([data-desktop-layout="compact"],[data-desktop-layout="narrow"]) .product{flex:0 1 150px;min-width:0}
+  :root:is([data-desktop-layout="compact"],[data-desktop-layout="narrow"]) .search{min-width:0}
+  :root:is([data-desktop-layout="compact"],[data-desktop-layout="narrow"]) .sync{display:none}
+  :root:is([data-desktop-layout="compact"],[data-desktop-layout="narrow"]) .mail-filters{flex-wrap:wrap}
+  :root[data-desktop-layout="narrow"] .app-shell{grid-template-columns:56px minmax(0,1fr)}
+  :root[data-desktop-layout="narrow"] .nav-rail{padding-inline:5px}
+  :root[data-desktop-layout="narrow"] .rail-brand{width:44px;height:44px}
+  :root[data-desktop-layout="narrow"] .topbar{flex-wrap:wrap;align-content:center}
+  :root[data-desktop-layout="narrow"] .topbar .product{flex:1 1 auto}
+  :root[data-desktop-layout="narrow"] .topbar .search{order:2;flex:1 1 100%;max-width:none}
+  :root[data-desktop-layout="narrow"] .main{grid-template-rows:auto minmax(0,1fr)}
+  :root[data-desktop-layout="narrow"] .top-actions{gap:4px;flex-wrap:wrap;min-width:0}
+  :root[data-desktop-layout="narrow"] .topbar-meeting span{display:none}
+  :root[data-desktop-layout="narrow"] .mail-layout:is(.reading-right,.reading-bottom){grid-template-columns:clamp(110px,27%,175px) minmax(0,1fr);grid-template-rows:minmax(0,.9fr) minmax(0,1.1fr)}
+  :root[data-desktop-layout="narrow"] .mail-layout:is(.reading-right,.reading-bottom) .folder-pane{grid-row:1/3}
+  :root[data-desktop-layout="narrow"] .mail-layout:is(.reading-right,.reading-bottom) .message-pane{grid-column:2;grid-row:1;border-right:0;border-bottom:1px solid var(--line)}
+  :root[data-desktop-layout="narrow"] .mail-layout:is(.reading-right,.reading-bottom) .reading-pane{grid-column:2;grid-row:2}
+  :root[data-desktop-layout="narrow"] .mail-layout.reading-off{grid-template-columns:clamp(110px,27%,175px) minmax(0,1fr)}
+  :root[data-desktop-layout="narrow"] .folder-pane{padding:8px 5px}
+  :root[data-desktop-layout="narrow"] .mail-ribbon{flex-wrap:nowrap;overflow:auto}
+  :root[data-desktop-layout="narrow"] .ribbon-group{flex:none}
+  :root[data-desktop-short="true"] .nav-rail>nav{min-height:0;overflow-y:auto}
+  .mail-layout>.message-pane,.mail-layout>.folder-pane{min-width:0;min-height:0}
+  .composer-backdrop{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+  .composer-pro{max-height:100%;height:min(820px,100%)}
+}

@@ -2864,6 +2864,7 @@ function UnlockedApp() {
     setApplicationLocale(settings.locale??"pt-BR");
     const fontScale=settings.fontSize==="small"?0.94:settings.fontSize==="large"?1.08:1;
     root.style.setProperty("--ui-scale",String((settings.uiScale??1)*fontScale));
+    window.dispatchEvent(new Event("seven-mail:ui-scale-changed"));
   },[settings]);
 
   useEffect(()=>{
