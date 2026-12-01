@@ -1,4 +1,5 @@
 import type { MailMessage } from "../types";
+import { isUnreadMessage } from "./mailbox-navigation.ts";
 
 export type MailQuickFilter = "all" | "unread" | "flagged" | "pinned" | "attachments";
 
@@ -115,7 +116,7 @@ function matchesToken(message: MailMessage, token: SearchToken): boolean {
     }
     case "state":
       if (token.value === "read") return message.isRead;
-      if (token.value === "unread") return !message.isRead;
+      if (token.value === "unread") return isUnreadMessage(message);
       if (token.value === "flagged") return message.isFlagged;
       if (token.value === "unflagged") return !message.isFlagged;
       if (token.value === "important") return Boolean(message.isImportant);
@@ -148,12 +149,30 @@ export function matchesMailQuery(message: MailMessage, query: string): boolean {
   return splitQuery(trimmed).map(parseToken).every((token) => matchesToken(message, token));
 }
 
-export function matchesQuickFilter(message: MailMessage, filter: MailQuickFilter): boolean {
-  if (filter === "unread") return !message.isRead;
-  if (filter === "flagged") return message.isFlagged;
-  if (filter === "pinned") return message.isPinned;
-  if (filter === "attachments") return message.hasAttachments;
+type QuickFilterMessage = Pick<MailMessage,"folder"|"isRead"|"isFlagged"|"isPinned"|"hasAttachments"|"snoozedUntil"|"from"|"isImportant">;
+export function matchesQuickFilter(message: QuickFilterMessage, filter: MailQuickFilter): boolean {
+  if (filter === "unread") return isUnreadMessage(message);
+  if (filter === "flagged") return message.isFlagged===true;
+  if (filter === "pinned") return message.isPinned===true;
+  if (filter === "attachments") return message.hasAttachments===true;
   return true;
+}
+
+/** Explicit status tabs search the entire current folder; only the normal
+ * inbox view applies focus and snooze presentation rules. Input is already
+ * scoped to the current profile/account and optional search query. */
+export function quickFilterFolder<T extends QuickFilterMessage>(
+  messages: readonly T[], folder: Pick<import("../types").MailFolder,"name"|"role">,
+  filter: MailQuickFilter, focus: InboxTab, focusEnabled: boolean,
+  trustedSenders: readonly string[] = [], now = Date.now(),
+): T[] {
+  return messages.filter(message=>{
+    if(message.folder!==folder.name || !matchesQuickFilter(message,filter)) return false;
+    if(filter!=="all") return true;
+    const until=message.snoozedUntil ? Date.parse(message.snoozedUntil) : NaN;
+    if(Number.isFinite(until)&&until>now) return false;
+    return folder.role!=="inbox"||!focusEnabled||matchesInboxTab(message,focus,trustedSenders);
+  });
 }
 
 export type InboxTab = "all" | "focused" | "other";

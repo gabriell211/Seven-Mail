@@ -46,7 +46,7 @@ import { parseMailToastLink } from "./lib/mail-toast";
 import { freshNotificationMessages, recentNotificationMessages } from "./lib/notification-policy";
 import { pullCloudAccounts, pullCloudMessages, pushCloudAccount, pushCloudAccounts, pushCloudDocument, pushCloudMessage, pushCloudMessages } from "./lib/neon";
 import { syncWorkspaceCollection } from "./lib/workspace-sync";
-import { matchesMailQuery, matchesQuickFilter, matchesInboxTab, type InboxTab, type MailQuickFilter } from "./lib/mail-search";
+import { matchesMailQuery, quickFilterFolder, type InboxTab, type MailQuickFilter } from "./lib/mail-search";
 import { pendingRulesForMessage } from "./lib/rules";
 import { takePendingOAuth } from "./lib/oauth-client";
 import { setApplicationLocale } from "./lib/i18n";
@@ -539,18 +539,12 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
 
   const now = Date.now();
   const cachedFolderCount=messages.filter(message=>message.folder===folder.name).length;
-  const visibleUnreadCount=messages.filter(message=>message.folder===folder.name&&isUnreadMessage(message)).length;
-  const baseFolderMessages = messages.filter(message=>{
-    if (message.folder!==folder.name || (quickFilter==="unread"?!isUnreadMessage(message):!matchesQuickFilter(message,quickFilter))) return false;
-    // The unread tab represents the entire current folder, including snoozed and other focus categories.
-    if(quickFilter==="unread")return true;
-    if (message.snoozedUntil) {
-      const until = new Date(message.snoozedUntil).getTime();
-      if (Number.isFinite(until) && until > now) return false;
-    }
-    if (folder.role==="inbox" && settings.focusInboxEnabled && !matchesInboxTab(message,focusTab,settings.trustedSenders)) return false;
-    return true;
-  });
+  const visibleUnreadCount=quickFilterFolder(messages,folder,"unread","all",false).length;
+  const baseFolderMessages=quickFilterFolder(messages,folder,quickFilter,focusTab,Boolean(settings.focusInboxEnabled),settings.trustedSenders,now);
+  function chooseQuickFilter(filter:MailQuickFilter){
+    setQuickFilter(filter);
+    if(filter!=="all")setFocusTab("all");
+  }
   const sortedFolderMessages = [...baseFolderMessages]
     .sort((a,b)=>{
       const pinned = Number(b.isPinned)-Number(a.isPinned);
@@ -570,7 +564,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
     const key=conversationKey(message);
     conversationCounts.set(key,(conversationCounts.get(key)??0)+1);
   }
-  const displayMessages=conversationView&&quickFilter!=="unread"
+  const displayMessages=conversationView&&quickFilter==="all"
     ? sortedFolderMessages.filter((message,index,array)=>array.findIndex((item)=>conversationKey(item)===conversationKey(message))===index)
     : sortedFolderMessages;
   const folderMessages=displayMessages.slice(0,visibleCount);
@@ -675,7 +669,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
     | {kind:"message";message:MailMessage}
   >>(()=>messageGroups.flatMap((group)=>[
     {kind:"group" as const,label:group.label,count:group.messages.length},
-    ...(quickFilter!=="unread"&&collapsedGroups.includes(group.label)
+    ...(quickFilter==="all"&&collapsedGroups.includes(group.label)
       ? []
       : group.messages.map((message)=>({kind:"message" as const,message}))),
   ]),[messageGroups,collapsedGroups,quickFilter]);
@@ -905,13 +899,13 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
         <div><span className="eyebrow">{folder.name.toUpperCase()}</span><h2>{folder.name}</h2></div>
         <div className="pane-tools">{onImportEml&&activeAccount&&<button className="icon-button" title="Importar EML ou MSG" aria-label="Importar EML ou MSG" onClick={onImportEml}><Icon name="upload" size={16}/></button>}<button className={conversationView?"icon-button active":"icon-button"} title="Visualização por conversa" aria-label="Alternar visualização por conversa" onClick={()=>setConversationView(value=>!value)}><Icon name="people" size={16}/></button><select className="mail-sort" value={sort} onChange={e=>setSort(e.target.value as typeof sort)} aria-label="Ordenar mensagens"><option value="newest">Mais recentes</option><option value="oldest">Mais antigas</option><option value="sender">Remetente</option><option value="subject">Assunto</option><option value="size">Tamanho</option><option value="status">Status</option><option value="unread">Não lidas primeiro</option></select><div className="icon-group"><button className={syncing?"icon-button spinning":"icon-button"} onClick={onRefresh} disabled={accounts.length===0||syncing} aria-label="Sincronizar caixa"><Icon name="refresh"/></button></div></div>
       </header>
-      {folder.role==="inbox"&&settings.focusInboxEnabled&&<div className="segmented focus-tabs" role="group" aria-label="Tipo de caixa de entrada">{([["all","Todas"],["focused","Prioritária"],["other","Outros"]] as const).map(([tab,label])=><button key={tab} className={focusTab===tab?"active":""} aria-pressed={focusTab===tab} onClick={()=>setFocusTab(tab)}>{label}</button>)}</div>}
+      {folder.role==="inbox"&&settings.focusInboxEnabled&&<div className="segmented focus-tabs" role="group" aria-label="Tipo de caixa de entrada">{([["all","Todas"],["focused","Prioritária"],["other","Outros"]] as const).map(([tab,label])=><button key={tab} className={focusTab===tab?"active":""} aria-pressed={focusTab===tab} onClick={()=>{setFocusTab(tab);setQuickFilter("all");}}>{label}</button>)}</div>}
       <div className="segmented mail-filters">
-        <button className={quickFilter==="all"?"active":""} onClick={()=>setQuickFilter("all")}>Todas</button>
-        <button className={quickFilter==="unread"?"active":""} aria-pressed={quickFilter==="unread"} onClick={()=>setQuickFilter("unread")}>Não lidas <span className="unread-filter-count">{visibleUnreadCount}</span></button>
-        <button className={quickFilter==="flagged"?"active":""} onClick={()=>setQuickFilter("flagged")}>Sinalizadas</button>
-        <button className={quickFilter==="pinned"?"active":""} onClick={()=>setQuickFilter("pinned")}>Fixadas</button>
-        <button className={quickFilter==="attachments"?"active":""} onClick={()=>setQuickFilter("attachments")}>Anexos</button>
+        <button className={quickFilter==="all"?"active":""} aria-pressed={quickFilter==="all"} onClick={()=>chooseQuickFilter("all")}>Todas</button>
+        <button className={quickFilter==="unread"?"active":""} aria-pressed={quickFilter==="unread"} onClick={()=>chooseQuickFilter("unread")}>Não lidas <span className="unread-filter-count">{visibleUnreadCount}</span></button>
+        <button className={quickFilter==="flagged"?"active":""} aria-pressed={quickFilter==="flagged"} onClick={()=>chooseQuickFilter("flagged")}>Sinalizadas</button>
+        <button className={quickFilter==="pinned"?"active":""} aria-pressed={quickFilter==="pinned"} onClick={()=>chooseQuickFilter("pinned")}>Fixadas</button>
+        <button className={quickFilter==="attachments"?"active":""} aria-pressed={quickFilter==="attachments"} onClick={()=>chooseQuickFilter("attachments")}>Anexos</button>
       </div>
       {accounts.length===0 ? <EmptyInbox onAdd={onAdd}/> : folderMessages.length===0 && (folder.role!=="drafts" || localDrafts.length===0) ? <div className="empty-state small"><div className="empty-symbol"><Icon name={folder.role==="drafts"?"draft":"inbox"} size={30}/></div><h3>{syncing&&cachedFolderCount===0?"Sincronizando mensagens…":cachedFolderCount>0?"Nenhuma mensagem neste filtro":folder.role==="drafts"?"Nenhum rascunho":"Tudo limpo"}</h3><p>{cachedFolderCount>0?`${cachedFolderCount} mensagem(ns) nesta pasta. Altere os filtros para exibi-las.`:syncing?"Os e-mails serão exibidos assim que forem recebidos.":folder.role==="drafts"?"Mensagens em edição aparecerão aqui automaticamente.":"As mensagens sincronizadas aparecerão aqui."}</p>{cachedFolderCount>0&&<button className="secondary" onClick={()=>{setFocusTab("all");setQuickFilter("all");}}>Mostrar todas</button>}</div> :
         <>
@@ -928,7 +922,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
             className="message-list virtual-message-list"
             ariaLabel={`Mensagens em ${folder.name}`}
             renderItem={(row)=>row.kind==="group"
-              ? <button className="message-group-header" aria-expanded={!collapsedGroups.includes(row.label)} onClick={()=>setCollapsedGroups((current)=>current.includes(row.label)?current.filter((item)=>item!==row.label):[...current,row.label])}><Icon name="chevron" size={12}/><b>{row.label}</b><span>{row.count}</span></button>
+              ? <button className="message-group-header" aria-expanded={quickFilter!=="all"||!collapsedGroups.includes(row.label)} onClick={()=>quickFilter==="all"&&setCollapsedGroups((current)=>current.includes(row.label)?current.filter((item)=>item!==row.label):[...current,row.label])}><Icon name="chevron" size={12}/><b>{row.label}</b><span>{row.count}</span></button>
               : renderMessageRow(row.message)}
           />
           {displayMessages.length>folderMessages.length&&<button className="load-more-mail" onClick={()=>setVisibleCount(value=>value+(settings.mailPageSize??50))}>Carregar mais · {displayMessages.length-folderMessages.length} restantes</button>}
