@@ -197,8 +197,24 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 
 
 /* Pro composer */
-.composer-pro{width:min(980px,calc(100vw - 34px));height:min(820px,calc(100vh - 38px));grid-template-rows:auto auto auto minmax(180px,1fr) auto auto auto;overflow:hidden}
-.composer-header-actions{display:flex;align-items:center;gap:13px}
+.composer-backdrop{padding:12px}
+.composer-pro{width:min(980px,100%);height:min(820px,calc(100dvh - 24px));max-width:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+.composer-pro>.modal-header{min-width:0;gap:8px;align-items:center}
+.composer-pro>.modal-header>div:first-child{min-width:0}
+.composer-content{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.composer-content>*{min-width:0;flex-shrink:0}
+.composer-content>.editor{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:140px;flex:1 1 140px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+.composer-content>.rich-editor{white-space:normal}
+.composer-content>.rich-editor img{max-width:100%;height:auto}
+.composer-content>.rich-editor pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.composer-content .schedule-row{flex-wrap:wrap}
+.composer-content .schedule-row label{min-width:0;flex-wrap:wrap}
+.composer-content .schedule-row input{max-width:100%;min-width:0}
+.composer-content .mail-merge-controls select{max-width:100%}
+.composer-content .composer-link-preview code{max-width:100%}
+.composer-header-actions{display:flex;align-items:center;gap:8px;min-width:0}
+.composer-header-actions .draft-state{min-width:0;overflow-wrap:anywhere}
+.composer-header-actions .icon-button{flex:none}
 .draft-state{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted)}
 .draft-state i{width:7px;height:7px;border-radius:50%;background:#2b9b72;box-shadow:0 0 0 4px rgba(43,155,114,.1)}
 .composer-fields label{grid-template-columns:66px minmax(0,1fr) auto;position:relative}
@@ -223,7 +239,13 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .schedule-row{display:flex;align-items:center;gap:10px;padding:9px 18px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--accent-soft) 45%,var(--surface))}
 .schedule-row label{display:flex;align-items:center;gap:9px;font-size:10px;color:var(--muted)}
 .schedule-row input{border:1px solid var(--line);background:var(--solid);color:var(--text);border-radius:8px;padding:7px 9px;outline:none}
-.composer-footer{padding:11px 15px}
+.composer-footer{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:9px 15px;min-width:0;align-items:center}
+.composer-footer>.composer-options{display:flex;flex-wrap:wrap;justify-content:flex-start;min-width:0;width:100%;max-height:25vh;overflow:auto;padding:2px;gap:6px}
+.composer-footer>.composer-options>select{min-width:0;max-width:min(180px,100%)}
+.composer-footer>.composer-options>button,.composer-footer>.composer-options>label{flex:none}
+.composer-footer>.composer-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;min-width:0;width:100%;gap:6px}
+.composer-footer>.composer-actions>button{flex:none;white-space:nowrap}
+.composer-footer>.composer-actions>.primary{min-width:96px}
 .attachment-button{color:var(--accent)}
 .send-delay{font-size:9px;color:var(--muted);padding-left:3px}
 .danger-ghost{border:0;background:transparent;color:#d65a5a;font-size:10px;padding:8px 10px;border-radius:8px;cursor:pointer}
@@ -245,10 +267,11 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .send-feedback.error{border-color:rgba(217,86,86,.35)}.send-feedback.error>span svg{color:#d95656}
 .send-feedback.sending>span svg{animation:pulse 1s ease-in-out infinite}
 @media(max-width:720px){
-  .composer-pro{width:100vw;height:100vh;max-height:none;border-radius:0}
+  .composer-backdrop{padding:0}
+  .composer-pro{width:100%;height:100dvh;max-height:none;border-radius:0}
   .composer-header-actions .draft-state{display:none}
-  .composer-footer{align-items:flex-end;flex-direction:column}
-  .composer-footer>div{width:100%;justify-content:flex-end;flex-wrap:wrap}
+  .composer-footer{padding:8px 10px}
+  .composer-content .composer-fields label{padding-inline:10px;grid-template-columns:46px minmax(0,1fr) auto}
   .undo-send,.send-feedback{left:14px;right:14px;bottom:14px;min-width:0;transform:none}
 }
 
@@ -486,7 +509,7 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 
 
 /* Composer productivity */
-.composer-from-row{display:grid!important;grid-template-columns:minmax(130px,.65fr) minmax(190px,1fr);gap:7px;width:100%}
+.composer-from-row{display:grid!important;grid-template-columns:minmax(0,.65fr) minmax(0,1fr);gap:7px;width:100%;min-width:0}
 .composer-from-row select{min-width:0}
 .composer-mini-check{display:inline-flex!important;align-items:center;gap:5px;font-size:8px;color:var(--muted);white-space:nowrap}
 .composer-mini-check input{accent-color:var(--accent)}
