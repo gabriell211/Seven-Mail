@@ -773,12 +773,12 @@ export function Composer({
 
   return (
     <div className="modal-backdrop composer-backdrop" onMouseDown={onClose}>
-      <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+      <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" aria-labelledby="composer-title" onMouseDown={(event) => event.stopPropagation()}>
         {draggingFiles&&<div className="composer-drop-overlay"><Icon name="paperclip" size={28}/><b>Solte para anexar</b></div>}
         <header className="modal-header compact-header">
           <div>
             <span className="eyebrow">NOVA MENSAGEM</span>
-            <h2>Escrever e-mail</h2>
+            <h2 id="composer-title">Escrever e-mail</h2>
           </div>
           <div className="composer-header-actions">
             <span className="draft-state"><i /> Rascunho salvo localmente</span>
@@ -786,6 +786,7 @@ export function Composer({
           </div>
         </header>
 
+        <div className="composer-content">
         <div className="compose-fields composer-fields">
           <label>
             <span>De</span>
@@ -877,6 +878,7 @@ export function Composer({
             autoCorrect={settings.autoCorrectEnabled?"on":"off"}
             autoCapitalize={settings.autoCapitalizeEnabled?"sentences":"off"}
             role="textbox"
+            aria-label="Corpo da mensagem"
             aria-multiline="true"
             data-placeholder="Escreva sua mensagem..."
             onInput={syncEditor}
@@ -884,6 +886,7 @@ export function Composer({
         ) : (
           <textarea
             className="editor"
+            aria-label="Corpo da mensagem"
             spellCheck
             lang={settings.composeLanguage??"pt-BR"}
             autoCorrect={settings.autoCorrectEnabled?"on":"off"}
@@ -954,10 +957,11 @@ export function Composer({
           <progress max={uploadProgress.total} value={uploadProgress.done}/>
           <button className="secondary" onClick={()=>{cancelUploadRef.current=true;}}>Cancelar upload</button>
         </div>}
-        {error && <div className="form-error composer-error">{error}</div>}
+        {error && <div className="form-error composer-error" role="alert">{error}</div>}
+        </div>
 
         <footer className="compose-footer composer-footer">
-          <div>
+          <div className="composer-options" role="group" aria-label="Opções de envio">
             <button className="icon-button attachment-button" title="Anexar arquivo" onClick={() => void pickAttachments()}><Icon name="paperclip" /></button>
             <button className={dictating?"icon-button active":"icon-button"} title={dictating?"Parar ditado":"Ditado por voz"} onClick={toggleDictation}><Icon name="mic"/></button>
             {accountSignatures.length > 0 && <select className="signature-picker" aria-label="Inserir assinatura" defaultValue="" onChange={(event) => { if (event.target.value) insertSignature(event.target.value); event.currentTarget.value = ""; }}><option value="">Assinatura</option>{accountSignatures.map((signature) => <option key={signature.id} value={signature.id}>{signature.name}{signature.isDefault ? " · padrão" : ""}</option>)}</select>}
@@ -973,7 +977,7 @@ export function Composer({
             <button className={showMerge?"ghost active":"ghost"} onClick={()=>setShowMerge((value)=>!value)}><Icon name="people" size={15}/> Mala direta</button>
             <span className="send-delay">{settings.sendDelaySeconds > 0 ? `Desfazer por ${settings.sendDelaySeconds}s` : "Envio imediato"}</span>
           </div>
-          <div>
+          <div className="composer-actions" role="group" aria-label="Ações da mensagem">
             <button className="danger-ghost" onClick={() => void discard()}>Descartar</button>
             <button className="secondary" onClick={onClose}>Fechar</button>
             <button className="primary" disabled={!account || !draft.to.trim() || busy} onClick={() => void queueSend()}>

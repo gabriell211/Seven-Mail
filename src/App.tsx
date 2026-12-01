@@ -46,7 +46,7 @@ import { parseMailToastLink } from "./lib/mail-toast";
 import { freshNotificationMessages, recentNotificationMessages } from "./lib/notification-policy";
 import { pullCloudAccounts, pullCloudMessages, pushCloudAccount, pushCloudAccounts, pushCloudDocument, pushCloudMessage, pushCloudMessages } from "./lib/neon";
 import { syncWorkspaceCollection } from "./lib/workspace-sync";
-import { matchesMailQuery, matchesQuickFilter, matchesInboxTab, type InboxTab, type MailQuickFilter } from "./lib/mail-search";
+import { matchesMailQuery, quickFilterFolder, type InboxTab, type MailQuickFilter } from "./lib/mail-search";
 import { pendingRulesForMessage } from "./lib/rules";
 import { takePendingOAuth } from "./lib/oauth-client";
 import { setApplicationLocale } from "./lib/i18n";
@@ -498,17 +498,19 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
   const [quickFilter,setQuickFilter] = useState<MailQuickFilter>("all");
   const [readingToolsOpen,setReadingToolsOpen]=useState(false);
   const [immersiveOpen,setImmersiveOpen]=useState(false);
-  useEffect(()=>{setReadingToolsOpen(false);setImmersiveOpen(false);},[selectedId]);
+  useEffect(()=>{setReadingToolsOpen(false);setImmersiveOpen(false);setDetails(null);},[selectedId]);
   const [sort,setSort] = useState<"newest"|"oldest"|"sender"|"subject"|"unread"|"size"|"status">("newest");
   const [focusTab,setFocusTab] = useState<InboxTab>("all");
   const [conversationView,setConversationView] = useState(false);
   const [visibleCount,setVisibleCount] = useState<number>(settings.mailPageSize ?? 50);
   const [details,setDetails] = useState<{message:MailMessage;tab:"attachments"|"headers"|"source"}|null>(null);
-  const [providerPolicy,setProviderPolicy] = useState<{sensitivityLabelId?:string;canForward:boolean;canCopy:boolean;reactionsAllowed:boolean;rights:string[]} | undefined>();
+  const [policySnapshot,setProviderPolicy] = useState<{key:string;policy:Awaited<ReturnType<typeof bridge.providerMessagePolicy>>} | undefined>();
   const [reactionBusy,setReactionBusy] = useState(false);
   const [collapsedGroups,setCollapsedGroups] = useState<string[]>([]);
   const swipeStartRef=useRef<{id:string;x:number;y:number}|null>(null);
   const selected = findSelectedMessage(messages,selectedId);
+  const selectedKey=selected?messageKey(selected):undefined;
+  const providerPolicy=selectedKey&&policySnapshot?.key===selectedKey?policySnapshot.policy:undefined;
   useEffect(()=>{onSelectedMessage(selected);},[selected,onSelectedMessage]);
   useEffect(()=>()=>onSelectedMessage(undefined),[onSelectedMessage]);
   function selectMessage(message:MailMessage){
@@ -528,26 +530,21 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
     let cancelled=false;
     setProviderPolicy(undefined);
     if(!selected) return;
+    const key=messageKey(selected);
     void bridge.providerMessagePolicy(selected.accountId,selected.id)
-      .then((policy)=>{if(!cancelled)setProviderPolicy(policy);})
+      .then((policy)=>{if(!cancelled)setProviderPolicy({key,policy});})
       .catch(()=>undefined);
     return ()=>{cancelled=true;};
   },[selected?.id,selected?.accountId]);
 
   const now = Date.now();
   const cachedFolderCount=messages.filter(message=>message.folder===folder.name).length;
-  const visibleUnreadCount=messages.filter(message=>message.folder===folder.name&&isUnreadMessage(message)).length;
-  const baseFolderMessages = messages.filter(message=>{
-    if (message.folder!==folder.name || (quickFilter==="unread"?!isUnreadMessage(message):!matchesQuickFilter(message,quickFilter))) return false;
-    // The unread tab represents the entire current folder, including snoozed and other focus categories.
-    if(quickFilter==="unread")return true;
-    if (message.snoozedUntil) {
-      const until = new Date(message.snoozedUntil).getTime();
-      if (Number.isFinite(until) && until > now) return false;
-    }
-    if (folder.role==="inbox" && settings.focusInboxEnabled && !matchesInboxTab(message,focusTab,settings.trustedSenders)) return false;
-    return true;
-  });
+  const visibleUnreadCount=quickFilterFolder(messages,folder,"unread","all",false).length;
+  const baseFolderMessages=quickFilterFolder(messages,folder,quickFilter,focusTab,Boolean(settings.focusInboxEnabled),settings.trustedSenders,now);
+  function chooseQuickFilter(filter:MailQuickFilter){
+    setQuickFilter(filter);
+    if(filter!=="all")setFocusTab("all");
+  }
   const sortedFolderMessages = [...baseFolderMessages]
     .sort((a,b)=>{
       const pinned = Number(b.isPinned)-Number(a.isPinned);
@@ -567,7 +564,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
     const key=conversationKey(message);
     conversationCounts.set(key,(conversationCounts.get(key)??0)+1);
   }
-  const displayMessages=conversationView&&quickFilter!=="unread"
+  const displayMessages=conversationView&&quickFilter==="all"
     ? sortedFolderMessages.filter((message,index,array)=>array.findIndex((item)=>conversationKey(item)===conversationKey(message))===index)
     : sortedFolderMessages;
   const folderMessages=displayMessages.slice(0,visibleCount);
@@ -672,7 +669,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
     | {kind:"message";message:MailMessage}
   >>(()=>messageGroups.flatMap((group)=>[
     {kind:"group" as const,label:group.label,count:group.messages.length},
-    ...(quickFilter!=="unread"&&collapsedGroups.includes(group.label)
+    ...(quickFilter==="all"&&collapsedGroups.includes(group.label)
       ? []
       : group.messages.map((message)=>({kind:"message" as const,message}))),
   ]),[messageGroups,collapsedGroups,quickFilter]);
@@ -708,15 +705,15 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
       onPointerDown={(event)=>{if(event.pointerType!=="mouse"||event.button===0)swipeStartRef.current={id:key,x:event.clientX,y:event.clientY};}}
       onPointerCancel={()=>{swipeStartRef.current=null;}}
       onPointerUp={(event)=>{const start=swipeStartRef.current;swipeStartRef.current=null;if(!start||start.id!==key)return;const dx=event.clientX-start.x;const dy=event.clientY-start.y;if(Math.abs(dx)<72||Math.abs(dx)<Math.abs(dy)*1.35)return;event.preventDefault();event.stopPropagation();void act(message,dx>0?"archive":"delete");}}
-      onKeyDown={(event)=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();selectMessage(message);}}}
+      onKeyDown={(event)=>{if(event.target===event.currentTarget&&(event.key==="Enter"||event.key===" ")){event.preventDefault();selectMessage(message);}}}
       style={accent?{borderLeftColor:accent}:undefined}
       className={"message swipeable "+(accent?"conditional ":"")+(selectedRow?"selected ":"")+(unread?"unread ":"")+(message.isPhishing?"phishing ":"")+(message.isImportant?"important ":"")+(isBlocked(message)?"blocked ":"")}
       onClick={()=>selectMessage(message)}
     >
       {settings.showSenderPhotos!==false&&<span className="avatar" aria-hidden="true">{sender[0].toUpperCase()}</span>}
       <span className="message-copy"><span className="message-meta">{unread&&<i className="message-unread-dot" aria-hidden="true"/>}<b>{sender}</b><time>{new Date(message.receivedAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</time></span><strong>{message.subject||"(sem assunto)"}{conversationView&&(conversationCounts.get(conversationKey(message))??0)>1&&<em className="conversation-count"> {conversationCounts.get(conversationKey(message))}</em>}</strong><small>{message.preview}</small>{message.categories.length>0&&<span className="message-category-dots" aria-label={`Categorias: ${message.categories.join(", ")}`}>{message.categories.slice(0,4).map(name=>{const category=categories.find(item=>item.name===name);return <i key={name} title={name} style={{background:category?.color||"#888"}}/>;})}</span>}</span>
-      <span className="message-indicators" aria-hidden="true">{message.isImportant&&<Icon name="star" size={13}/>} {message.isMuted&&<Icon name="moon" size={13}/>} {message.isPinned&&<Icon name="pin" size={13}/>} {message.hasAttachments&&<Icon name="paperclip" size={14}/>}</span>
-      <span className="message-quick-actions" aria-label="Ações rápidas">{(settings.quickActions??["archive","flag","read"]).map((action)=><button type="button" title={action} aria-label={action} key={action} onClick={(event)=>runQuickAction(event as unknown as MouseEvent,message,action)}><Icon name={quickActionIcon(action)} size={12}/></button>)}</span>
+      <span className="message-row-controls"><span className="message-indicators" aria-hidden="true">{message.isImportant&&<Icon name="star" size={13}/>} {message.isMuted&&<Icon name="moon" size={13}/>} {message.isPinned&&<Icon name="pin" size={13}/>} {message.hasAttachments&&<Icon name="paperclip" size={14}/>}</span>
+      <span className="message-quick-actions" aria-label="Ações rápidas">{(settings.quickActions??["archive","flag","read"]).map((action)=><button type="button" title={action} aria-label={action} key={action} onClick={(event)=>runQuickAction(event as unknown as MouseEvent,message,action)}><Icon name={quickActionIcon(action)} size={12}/></button>)}</span></span>
     </div>;
   }
 
@@ -902,13 +899,13 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
         <div><span className="eyebrow">{folder.name.toUpperCase()}</span><h2>{folder.name}</h2></div>
         <div className="pane-tools">{onImportEml&&activeAccount&&<button className="icon-button" title="Importar EML ou MSG" aria-label="Importar EML ou MSG" onClick={onImportEml}><Icon name="upload" size={16}/></button>}<button className={conversationView?"icon-button active":"icon-button"} title="Visualização por conversa" aria-label="Alternar visualização por conversa" onClick={()=>setConversationView(value=>!value)}><Icon name="people" size={16}/></button><select className="mail-sort" value={sort} onChange={e=>setSort(e.target.value as typeof sort)} aria-label="Ordenar mensagens"><option value="newest">Mais recentes</option><option value="oldest">Mais antigas</option><option value="sender">Remetente</option><option value="subject">Assunto</option><option value="size">Tamanho</option><option value="status">Status</option><option value="unread">Não lidas primeiro</option></select><div className="icon-group"><button className={syncing?"icon-button spinning":"icon-button"} onClick={onRefresh} disabled={accounts.length===0||syncing} aria-label="Sincronizar caixa"><Icon name="refresh"/></button></div></div>
       </header>
-      {folder.role==="inbox"&&settings.focusInboxEnabled&&<div className="segmented focus-tabs" role="group" aria-label="Tipo de caixa de entrada">{([["all","Todas"],["focused","Prioritária"],["other","Outros"]] as const).map(([tab,label])=><button key={tab} className={focusTab===tab?"active":""} aria-pressed={focusTab===tab} onClick={()=>setFocusTab(tab)}>{label}</button>)}</div>}
+      {folder.role==="inbox"&&settings.focusInboxEnabled&&<div className="segmented focus-tabs" role="group" aria-label="Tipo de caixa de entrada">{([["all","Todas"],["focused","Prioritária"],["other","Outros"]] as const).map(([tab,label])=><button key={tab} className={focusTab===tab?"active":""} aria-pressed={focusTab===tab} onClick={()=>{setFocusTab(tab);setQuickFilter("all");}}>{label}</button>)}</div>}
       <div className="segmented mail-filters">
-        <button className={quickFilter==="all"?"active":""} onClick={()=>setQuickFilter("all")}>Todas</button>
-        <button className={quickFilter==="unread"?"active":""} aria-pressed={quickFilter==="unread"} onClick={()=>setQuickFilter("unread")}>Não lidas <span className="unread-filter-count">{visibleUnreadCount}</span></button>
-        <button className={quickFilter==="flagged"?"active":""} onClick={()=>setQuickFilter("flagged")}>Sinalizadas</button>
-        <button className={quickFilter==="pinned"?"active":""} onClick={()=>setQuickFilter("pinned")}>Fixadas</button>
-        <button className={quickFilter==="attachments"?"active":""} onClick={()=>setQuickFilter("attachments")}>Anexos</button>
+        <button className={quickFilter==="all"?"active":""} aria-pressed={quickFilter==="all"} onClick={()=>chooseQuickFilter("all")}>Todas</button>
+        <button className={quickFilter==="unread"?"active":""} aria-pressed={quickFilter==="unread"} onClick={()=>chooseQuickFilter("unread")}>Não lidas <span className="unread-filter-count">{visibleUnreadCount}</span></button>
+        <button className={quickFilter==="flagged"?"active":""} aria-pressed={quickFilter==="flagged"} onClick={()=>chooseQuickFilter("flagged")}>Sinalizadas</button>
+        <button className={quickFilter==="pinned"?"active":""} aria-pressed={quickFilter==="pinned"} onClick={()=>chooseQuickFilter("pinned")}>Fixadas</button>
+        <button className={quickFilter==="attachments"?"active":""} aria-pressed={quickFilter==="attachments"} onClick={()=>chooseQuickFilter("attachments")}>Anexos</button>
       </div>
       {accounts.length===0 ? <EmptyInbox onAdd={onAdd}/> : folderMessages.length===0 && (folder.role!=="drafts" || localDrafts.length===0) ? <div className="empty-state small"><div className="empty-symbol"><Icon name={folder.role==="drafts"?"draft":"inbox"} size={30}/></div><h3>{syncing&&cachedFolderCount===0?"Sincronizando mensagens…":cachedFolderCount>0?"Nenhuma mensagem neste filtro":folder.role==="drafts"?"Nenhum rascunho":"Tudo limpo"}</h3><p>{cachedFolderCount>0?`${cachedFolderCount} mensagem(ns) nesta pasta. Altere os filtros para exibi-las.`:syncing?"Os e-mails serão exibidos assim que forem recebidos.":folder.role==="drafts"?"Mensagens em edição aparecerão aqui automaticamente.":"As mensagens sincronizadas aparecerão aqui."}</p>{cachedFolderCount>0&&<button className="secondary" onClick={()=>{setFocusTab("all");setQuickFilter("all");}}>Mostrar todas</button>}</div> :
         <>
@@ -925,7 +922,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
             className="message-list virtual-message-list"
             ariaLabel={`Mensagens em ${folder.name}`}
             renderItem={(row)=>row.kind==="group"
-              ? <button className="message-group-header" aria-expanded={!collapsedGroups.includes(row.label)} onClick={()=>setCollapsedGroups((current)=>current.includes(row.label)?current.filter((item)=>item!==row.label):[...current,row.label])}><Icon name="chevron" size={12}/><b>{row.label}</b><span>{row.count}</span></button>
+              ? <button className="message-group-header" aria-expanded={quickFilter!=="all"||!collapsedGroups.includes(row.label)} onClick={()=>quickFilter==="all"&&setCollapsedGroups((current)=>current.includes(row.label)?current.filter((item)=>item!==row.label):[...current,row.label])}><Icon name="chevron" size={12}/><b>{row.label}</b><span>{row.count}</span></button>
               : renderMessageRow(row.message)}
           />
           {displayMessages.length>folderMessages.length&&<button className="load-more-mail" onClick={()=>setVisibleCount(value=>value+(settings.mailPageSize??50))}>Carregar mais · {displayMessages.length-folderMessages.length} restantes</button>}
@@ -933,7 +930,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
       }
     </section>
 
-    <section className="reading-pane">
+    <section className="reading-pane" key={selected?messageKey(selected):"empty"}>
       {selected ? <>
         <header className="reading-header reading-compact-header"><h1>{selected.subject||"(sem assunto)"}</h1></header>
         <div className="reading-sender-row">
@@ -976,7 +973,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
         </div>
         {categories.length>0&&<div className="message-categories">{categories.map(category=>{const active=selected.categories.includes(category.name);return <button key={category.id} className={active?"category-chip active":"category-chip"} onClick={()=>onToggleCategory(selected,category)}><i style={{background:category.color}}/>{category.name}</button>;})}</div>}
         {readingToolsOpen&&activeAccount&&folders.length>1&&<div className="move-folder-row"><span>Organizar</span>{onMoveToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onMoveToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Mover para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}{onCopyToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onCopyToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Copiar para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}</div>}
-        <SafeMessageBody message={selected} settings={settings} onAllowRemote={onAllowRemoteContent} beforeBody={selected.hasAttachments ? <ReceivedAttachments key={JSON.stringify([selected.accountId,selected.id])} message={selected} canCopy={canCopy}/> : undefined}/>
+        <SafeMessageBody key={messageKey(selected)} message={selected} settings={settings} onAllowRemote={onAllowRemoteContent} beforeBody={selected.hasAttachments ? <ReceivedAttachments key={JSON.stringify([selected.accountId,selected.id])} message={selected} canCopy={canCopy}/> : undefined}/>
         {providerPolicy&&(providerPolicy.sensitivityLabelId||!providerPolicy.reactionsAllowed||!providerPolicy.canForward||!providerPolicy.canCopy)&&<div className="provider-policy-banner"><Icon name="shield" size={14}/><div><b>Política do provedor aplicada</b><span>{providerPolicy.sensitivityLabelId?`Rótulo ${providerPolicy.sensitivityLabelId}. `:""}{!providerPolicy.canForward?"Encaminhamento bloqueado. ":""}{!providerPolicy.canCopy?"Cópia bloqueada. ":""}{!providerPolicy.reactionsAllowed?"Reações desativadas pelo remetente/servidor.":""}</span></div></div>}
         {readingToolsOpen&&providerPolicy?.reactionsAllowed!==false&&folder.role!=="sent"&&<div className="message-reactions" aria-label="Reagir à mensagem">
           {["👍","❤️","😂","🎉","😮","🙏"].map((emoji)=><button key={emoji} disabled={reactionBusy} title={`Reagir com ${emoji}`} onClick={()=>{setReactionBusy(true);void bridge.sendMessageReaction(selected.accountId,selected.id,emoji).then(()=>window.alert(`Reação ${emoji} enviada.`)).catch((reason)=>window.alert(reason instanceof Error?reason.message:String(reason))).finally(()=>setReactionBusy(false));}}>{emoji}</button>)}
@@ -985,7 +982,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
 
       </> : <div className="reading-empty"><BrandLogo variant="hero"/><span className="eyebrow">SEVEN MAIL</span><h2>Selecione uma mensagem</h2><p>Leia, responda e organize sem sair da mesma tela.</p></div>}
     </section>
-  </div></div>{details&&<MessageDetailsModal key={messageKey(details.message)} message={details.message} initialTab={details.tab} onClose={()=>setDetails(null)}/>}</>;
+  </div></div>{details&&selected&&messageKey(details.message)===selectedKey&&<MessageDetailsModal key={selectedKey} message={selected} initialTab={details.tab} onClose={()=>setDetails(null)}/>}</>;
 }
 
 function CalendarView() {
