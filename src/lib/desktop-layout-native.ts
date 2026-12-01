@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import { desktopLayout, type NativeDisplay } from "./desktop-layout.ts";
 
 /** One listener set per webview, not per React render. */
@@ -21,23 +21,30 @@ export function startDesktopLayout():()=>void {
     const ticket=++generation;
     try{
       const appWindow=getCurrentWindow();
-      const [client,scaleFactor,monitor]=await Promise.all([
-        appWindow.innerSize(),appWindow.scaleFactor(),currentMonitor().catch(()=>null),
+      const [client,scaleFactor,monitor,primary]=await Promise.all([
+        appWindow.innerSize(),appWindow.scaleFactor(),currentMonitor().catch(()=>null),primaryMonitor().catch(()=>null),
       ]);
       if(disposed||ticket!==generation)return;
       native={client,scaleFactor,workArea:monitor?.workArea.size};
       root.dataset.nativeDpiScale=String(scaleFactor);
       if(monitor){
+        root.dataset.monitorResolution=`${monitor.size.width} × ${monitor.size.height}`;
+        root.dataset.monitorName=primary&&primary.position.x===monitor.position.x&&primary.position.y===monitor.position.y?"Principal":monitor.name||"Monitor atual";
         root.dataset.monitorWidth=String(Math.round(monitor.workArea.size.width/monitor.scaleFactor));
         root.dataset.monitorHeight=String(Math.round(monitor.workArea.size.height/monitor.scaleFactor));
       }else{
         delete root.dataset.monitorWidth;
         delete root.dataset.monitorHeight;
+        delete root.dataset.monitorResolution;
+        delete root.dataset.monitorName;
       }
+      window.dispatchEvent(new Event("seven-mail:display-info"));
       render();
     }catch{
       if(disposed||ticket!==generation)return;
       native=undefined;
+      for(const key of ["nativeDpiScale","monitorWidth","monitorHeight","monitorResolution","monitorName"])delete root.dataset[key];
+      window.dispatchEvent(new Event("seven-mail:display-info"));
       render();
     }
   }
