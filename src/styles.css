@@ -623,10 +623,12 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .message-group-header span{margin-left:auto;min-width:20px;padding:2px 6px;border-radius:999px;background:var(--solid);font-size:8px;text-align:center}
 .message.conditional{border-left-width:3px!important;border-left-style:solid!important}
 .message{position:relative}
-.message-quick-actions{position:absolute;right:7px;bottom:7px;display:flex;align-items:center;gap:3px;opacity:0;transform:translateY(2px);transition:.14s ease}
-.message:hover .message-quick-actions,.message:focus-visible .message-quick-actions{opacity:1;transform:none}
-.message-quick-actions>span{width:24px;height:24px;border:1px solid var(--line);border-radius:7px;background:color-mix(in srgb,var(--solid) 94%,transparent);display:grid;place-items:center;color:var(--muted)}
-.message-quick-actions>span:hover,.message-quick-actions>span:focus-visible{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 30%,var(--line));background:var(--accent-soft)}
+.message-row-controls{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0;max-width:76px}
+.message-quick-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:3px;visibility:hidden;pointer-events:none}
+.message:hover .message-quick-actions,.message:focus-within .message-quick-actions{visibility:visible;pointer-events:auto}
+.message-quick-actions>button{width:22px;height:22px;min-width:22px;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--solid);display:grid;place-items:center;color:var(--muted)}
+.message-quick-actions>button:hover,.message-quick-actions>button:focus-visible{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 30%,var(--line));background:var(--accent-soft)}
+@media (hover:none){.message-quick-actions{visibility:visible;pointer-events:auto}}
 .inbox-preferences{width:min(720px,100%);display:grid;grid-template-columns:minmax(180px,.7fr) minmax(260px,1.3fr);gap:16px}
 .inbox-preferences>div{display:flex;flex-direction:column;gap:7px}
 .inbox-preferences b{font-size:9px}
