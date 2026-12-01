@@ -13,3 +13,14 @@ test("settings categories preserve existing panels and appearance is color based
  for(const name of ["AccountsPanel","ProfilesPanel","SignaturesPanel","SmimePanel","CorporatePoliciesPanel","ComposerAssetsPanel","ExtensionsPanel","CloudPanel","SettingsAbout"])assert.ok(app.includes("<"+name));
  assert.ok(ui.includes("Personalização de cores"));assert.ok(ui.includes("Pré-visualização"));assert.ok(ui.includes("seven-mail:display-info"));assert.ok(!ui.includes("set(\"theme\""));
 });
+
+test("approved appearance reference has aligned panels and a single custom hue control",()=>{
+ const ui=readFileSync(new URL("../src/components/SettingsNavigation.tsx",import.meta.url),"utf8");
+ const css=readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
+ assert.ok(ui.includes('name="eyedropper"'));
+ assert.ok(ui.includes('hueRef.current?.focus()'));
+ assert.equal((ui.match(/className="hue-slider"/g)||[]).length,1);
+ assert.ok(ui.includes("Personalização de cor"));
+ assert.ok(css.includes('grid-template-areas:"colors preview" "controls display"'));
+ assert.ok(css.includes("clamp(220px,21%,330px)"));
+});
