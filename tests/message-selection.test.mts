@@ -29,3 +29,27 @@ test("reading pane, list keys, native actions and focus consumption share identi
   assert.ok(app.includes("markReadRef.current(identity"));
   assert.ok(app.includes("selectionAfterAction(current,key,next)"));
 });
+
+test("switching messages in the same account replaces all reader metadata after a cache refresh",()=>{
+  const first={...seven,accountId:"santa",id:"one",to:"A",receivedAt:"2026-12-01T10:58:02",body:"first",attachments:["one.pdf"]};
+  const second={...rafael,accountId:"santa",id:"two",to:"B",receivedAt:"2026-12-01T11:00:00",body:"second",attachments:["two.pdf"]};
+  let key=messageKey(first);
+  assert.deepEqual(findSelectedMessage([first,second],key),first);
+  key=messageKey(second);
+  assert.deepEqual(findSelectedMessage([first,second],key),second);
+  const refreshed={...second,isRead:true};
+  assert.deepEqual(findSelectedMessage([{...first},refreshed],key),refreshed);
+  assert.equal(findSelectedMessage([first],key),undefined);
+});
+test("the reader is remounted on selection and quick actions cannot overlap message text",()=>{
+  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+  const css=readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
+  assert.ok(app.includes('className="reading-pane" key={selected?messageKey(selected):"empty"}'));
+  assert.ok(app.includes('<SafeMessageBody key={messageKey(selected)} message={selected}'));
+  assert.ok(app.includes('className="message-row-controls"'));
+  assert.ok(app.includes('event.target===event.currentTarget'));
+  assert.ok(app.includes('setDetails(null);},[selectedId]'));
+  assert.match(css,/\.message-quick-actions\{[^}]*visibility:hidden;pointer-events:none/);
+  assert.doesNotMatch(css,/\.message-quick-actions\{[^}]*position:absolute/);
+  assert.match(css,/\.message-quick-actions>button\{/);
+});
