@@ -504,11 +504,13 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
   const [conversationView,setConversationView] = useState(false);
   const [visibleCount,setVisibleCount] = useState<number>(settings.mailPageSize ?? 50);
   const [details,setDetails] = useState<{message:MailMessage;tab:"attachments"|"headers"|"source"}|null>(null);
-  const [providerPolicy,setProviderPolicy] = useState<{sensitivityLabelId?:string;canForward:boolean;canCopy:boolean;reactionsAllowed:boolean;rights:string[]} | undefined>();
+  const [policySnapshot,setProviderPolicy] = useState<{key:string;policy:Awaited<ReturnType<typeof bridge.providerMessagePolicy>>} | undefined>();
   const [reactionBusy,setReactionBusy] = useState(false);
   const [collapsedGroups,setCollapsedGroups] = useState<string[]>([]);
   const swipeStartRef=useRef<{id:string;x:number;y:number}|null>(null);
   const selected = findSelectedMessage(messages,selectedId);
+  const selectedKey=selected?messageKey(selected):undefined;
+  const providerPolicy=selectedKey&&policySnapshot?.key===selectedKey?policySnapshot.policy:undefined;
   useEffect(()=>{onSelectedMessage(selected);},[selected,onSelectedMessage]);
   useEffect(()=>()=>onSelectedMessage(undefined),[onSelectedMessage]);
   function selectMessage(message:MailMessage){
@@ -528,8 +530,9 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
     let cancelled=false;
     setProviderPolicy(undefined);
     if(!selected) return;
+    const key=messageKey(selected);
     void bridge.providerMessagePolicy(selected.accountId,selected.id)
-      .then((policy)=>{if(!cancelled)setProviderPolicy(policy);})
+      .then((policy)=>{if(!cancelled)setProviderPolicy({key,policy});})
       .catch(()=>undefined);
     return ()=>{cancelled=true;};
   },[selected?.id,selected?.accountId]);
@@ -985,7 +988,7 @@ function MailView({onSelectedMessage,accounts,messages,unfilteredMessages,active
 
       </> : <div className="reading-empty"><BrandLogo variant="hero"/><span className="eyebrow">SEVEN MAIL</span><h2>Selecione uma mensagem</h2><p>Leia, responda e organize sem sair da mesma tela.</p></div>}
     </section>
-  </div></div>{details&&<MessageDetailsModal key={messageKey(details.message)} message={details.message} initialTab={details.tab} onClose={()=>setDetails(null)}/>}</>;
+  </div></div>{details&&selected&&messageKey(details.message)===selectedKey&&<MessageDetailsModal key={selectedKey} message={selected} initialTab={details.tab} onClose={()=>setDetails(null)}/>}</>;
 }
 
 function CalendarView() {

@@ -799,10 +799,9 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 :focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 78%,white);outline-offset:2px}
 
 
-/* Browser-native message list virtualization */
+/* VirtualList already bounds the rendered rows. Avoid a second, browser-native
+   paint/visibility layer on message rows, which can delay WebView repaints. */
 .message-date-group{content-visibility:auto;contain-intrinsic-size:420px}
-.message-list .message{content-visibility:auto;contain-intrinsic-size:74px;contain:layout paint style}
-:root[data-density="compact"] .message-list .message{contain-intrinsic-size:60px}
 
 
 /* Shared resources and attendee response tracking */

@@ -53,3 +53,17 @@ test("the reader is remounted on selection and quick actions cannot overlap mess
   assert.doesNotMatch(css,/\.message-quick-actions\{[^}]*position:absolute/);
   assert.match(css,/\.message-quick-actions>button\{/);
 });
+
+
+test("the virtualized reader never reuses another selection's policy or details",()=>{
+  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+  const css=readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
+  assert.ok(app.includes("policySnapshot?.key===selectedKey"));
+  assert.ok(app.includes("if(!cancelled)setProviderPolicy({key,policy})"));
+  assert.ok(app.includes("details&&selected&&messageKey(details.message)===selectedKey"));
+  assert.ok(app.includes("message={selected} initialTab={details.tab}"));
+  assert.doesNotMatch(css,/\.message-list \.message\{[^}]*content-visibility:auto/);
+  for(const mode of ["reply","replyAll","forward"]){
+    assert.ok(app.includes('onComposeFromMessage(selected,"'+mode+'")'));
+  }
+});
