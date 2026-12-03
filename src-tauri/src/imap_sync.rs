@@ -613,10 +613,17 @@ pub fn sync_folder(
             return Ok(0);
         }
 
-        let remote_uids = bounded(account, "UID SEARCH", async {
+        let mut remote_uids = bounded(account, "UID SEARCH", async {
             session.uid_search("ALL").await
                 .map_err(|error| format!("Falha ao consultar UIDs de {remote_folder}: {error}"))
         }).await?;
+        // Exclude identities already durably deleted, without starving later batches.
+        let mut suppressed = Vec::new();
+        for uid in &remote_uids {
+            let id = remote_message_id(&account.id, remote_folder, uid_validity, *uid);
+            if storage::message_is_tombstoned(paths, &account.id, &id)? { suppressed.push(*uid); }
+        }
+        for uid in suppressed { remote_uids.remove(&uid); }
         let cached_uids = storage::cached_remote_uids(paths, &account.id, remote_folder)?;
         // The persisted cache is the set of completed UIDs, not a high-water
         // mark. Missing older UIDs must remain eligible after every batch.
@@ -845,6 +852,46 @@ async fn apply_remote_action(
     }
 
     Ok(())
+}
+
+/// Permanent deletion is intentionally online and UID-specific. A stale
+/// local move into Trash is not sufficient authorization to delete INBOX.
+pub fn permanently_delete(paths: &AppPaths, account: &AccountProfile, message: &MailMessage) -> Result<(), String> {
+    let _guard = AccountOperationGuard::acquire(&account.id)?;
+    let source = message.remote_folder.as_deref().ok_or("Pasta remota não confirmada.")?;
+    let uid = message.remote_id.as_deref().and_then(|v| v.parse::<u32>().ok()).filter(|v| *v != 0)
+        .ok_or("UID remoto não confirmado.")?;
+    async_std::task::block_on(async {
+        let mut session = login(account).await?;
+        let folders = bounded(account, "LIST delete folders", special_folders(&mut session)).await?;
+        if folders.trash.as_deref() != Some(source) && folders.junk.as_deref() != Some(source) {
+            return Err("A mensagem ainda não está na Lixeira ou Spam do servidor. Sincronize primeiro.".into());
+        }
+        let mailbox = bounded(account, "SELECT delete", async {
+            session.select(source).await.map_err(|e| e.to_string())
+        }).await?;
+        let validity = validated_uid_validity(mailbox.uid_validity)?;
+        if message.id != remote_message_id(&account.id, source, validity, uid) {
+            return Err("Identidade IMAP mudou; sincronize novamente.".into());
+        }
+        let capabilities = session.capabilities().await.map_err(|e| e.to_string())?;
+        if !capabilities.has_str("UIDPLUS") && !capabilities.has_str("IMAP4rev2") {
+            return Err("O servidor não oferece exclusão definitiva segura por UID.".into());
+        }
+        let uid_set = uid.to_string();
+        let exists = session.uid_search(format!("UID {uid}")).await.map_err(|e| e.to_string())?;
+        if exists.contains(&uid) {
+            let flags = session.uid_store(&uid_set, "+FLAGS.SILENT (\\Deleted)").await.map_err(|e| e.to_string())?;
+            let _: Vec<_> = flags.try_collect().await.map_err(|e| e.to_string())?;
+            let expunged = session.uid_expunge(&uid_set).await.map_err(|e| e.to_string())?;
+            let _: Vec<_> = expunged.try_collect().await.map_err(|e| e.to_string())?;
+            let remaining = session.uid_search(format!("UID {uid}")).await.map_err(|e| e.to_string())?;
+            if remaining.contains(&uid) { return Err("O servidor não confirmou a exclusão.".into()); }
+        }
+        storage::tombstone_message(paths, &account.id, &message.id)?;
+        let _ = session.logout().await;
+        Ok(())
+    })
 }
 
 fn validate_folder_name(value: &str) -> Result<String, String> {
