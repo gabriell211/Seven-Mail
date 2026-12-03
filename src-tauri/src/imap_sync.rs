@@ -618,12 +618,8 @@ pub fn sync_folder(
                 .map_err(|error| format!("Falha ao consultar UIDs de {remote_folder}: {error}"))
         }).await?;
         // Exclude identities already durably deleted, without starving later batches.
-        let mut suppressed = Vec::new();
-        for uid in &remote_uids {
-            let id = remote_message_id(&account.id, remote_folder, uid_validity, *uid);
-            if storage::message_is_tombstoned(paths, &account.id, &id)? { suppressed.push(*uid); }
-        }
-        for uid in suppressed { remote_uids.remove(&uid); }
+        let tombstones: std::collections::HashSet<_> = storage::list_message_tombstones(paths, &account.id)?.into_iter().collect();
+        remote_uids.retain(|uid| !tombstones.contains(&remote_message_id(&account.id, remote_folder, uid_validity, *uid)));
         let cached_uids = storage::cached_remote_uids(paths, &account.id, remote_folder)?;
         // The persisted cache is the set of completed UIDs, not a high-water
         // mark. Missing older UIDs must remain eligible after every batch.
@@ -652,6 +648,7 @@ pub fn sync_folder(
             }
         }
 
+        let pending_moves = storage::pending_move_message_ids(paths, &account.id)?;
         // Refresh every cached UID in bounded requests, including old mail.
         let existing = cached_uids
             .into_iter()
@@ -675,6 +672,8 @@ pub fn sync_folder(
                     paths,
                     &account.id,
                     remote_folder,
+                    folder_label,
+                    &pending_moves,
                     uid_validity,
                     uid,
                     is_read,
