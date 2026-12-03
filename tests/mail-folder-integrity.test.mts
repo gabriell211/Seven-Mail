@@ -53,3 +53,10 @@ test("cloud tombstones cannot silently overwrite another account or revive delet
  assert.ok(cloud.includes('bridge.applyMessageTombstones(accountId,missing)'));
  assert.ok(pop3.includes('storage::message_is_tombstoned(paths, &account.id, &message_id(&account.id, uid))'));
 });
+
+test("failed IMAP moves recover the server-confirmed folder and avoid duplicate pending moves",()=>{
+ const storage=read("../src-tauri/src/storage.rs"),imap=read("../src-tauri/src/imap_sync.rs");
+ assert.ok(storage.includes('!pending_moves.contains(&id) && message.folder != folder_label'));
+ assert.ok(storage.includes('Aguarde a confirmação da movimentação anterior.'));
+ assert.ok(imap.includes('let pending_moves = storage::pending_move_message_ids'));
+});
