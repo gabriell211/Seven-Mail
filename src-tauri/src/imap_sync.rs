@@ -818,10 +818,28 @@ async fn apply_remote_action(
             if source == mailbox || (source.eq_ignore_ascii_case("INBOX") && mailbox.eq_ignore_ascii_case("INBOX")) {
                 return Ok(());
             }
-            session
-                .uid_mv(remote_id, mailbox)
-                .await
-                .map_err(|error| format!("Falha ao mover mensagem: {error}"))?;
+            let capabilities = session.capabilities().await
+                .map_err(|error| format!("Falha ao consultar recursos IMAP: {error}"))?;
+            if capabilities.has_str("MOVE") || capabilities.has_str("IMAP4rev2") {
+                session.uid_mv(remote_id, mailbox).await
+                    .map_err(|error| format!("Falha ao mover mensagem: {error}"))?;
+            } else if capabilities.has_str("UIDPLUS") {
+                // Copy before deleting, and only expunge the UID we copied.
+                // Never use a mailbox-wide EXPUNGE: other clients may have
+                // already marked unrelated messages as deleted.
+                session.uid_copy(remote_id, mailbox).await
+                    .map_err(|error| format!("Falha ao copiar mensagem para o destino: {error}"))?;
+                let flags = session.uid_store(remote_id, "+FLAGS.SILENT (\\Deleted)").await
+                    .map_err(|error| format!("Cópia criada; falha ao marcar origem: {error}"))?;
+                let _: Vec<_> = flags.try_collect().await
+                    .map_err(|error| format!("Falha ao confirmar origem: {error}"))?;
+                let deleted = session.uid_expunge(remote_id).await
+                    .map_err(|error| format!("Cópia criada; falha ao remover origem: {error}"))?;
+                let _: Vec<_> = deleted.try_collect().await
+                    .map_err(|error| format!("Falha ao confirmar movimentação: {error}"))?;
+            } else {
+                return Err("Servidor sem MOVE ou UIDPLUS; movimentação segura indisponível.".into());
+            }
         }
         _ => return Err("Operação IMAP não suportada.".to_string()),
     }
