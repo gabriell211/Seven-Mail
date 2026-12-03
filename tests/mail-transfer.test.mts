@@ -26,9 +26,16 @@ test("the queue distinguishes waiting, retry and uncertain delivery",()=>{
  assert.equal(feedbackFromResult({sent:0,sentAccountIds:[],sentCopyWarnings:[]}),null);
  assert.equal(feedbackFromResult({sent:1,sentAccountIds:["a"],sentCopyWarnings:[],deliveryWarnings:["failure"]})?.state,"error");
 });
-test("transfer progress lives in a single status menu, not transient sending popups",()=>{
+test("transfer diagnostics are available on demand outside the top bar",()=>{
  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
  assert.ok(app.includes('className="mail-transfer-status"'));
+ const topbar=app.slice(app.indexOf('<header className="topbar"'),app.indexOf('<div className="content" role="region"'));
+ assert.ok(topbar.includes('className="theme-toggle"')||topbar.includes('className="icon-button theme-toggle"'));
+ assert.ok(!topbar.includes('mail-transfer-status'));
+ assert.match(app,/<CommandMenu label="Mais comandos" className="ribbon-more">\s*\{transferDetails\}/);
+ assert.ok(app.includes('Detalhes de envio e recebimento'));
+ assert.ok(app.includes('Enviar/Receber contas'));
+ assert.ok(app.includes('outboxSummary.uncertain>0'));
  assert.ok(!app.includes('className={"send-feedback "'));
  assert.ok(app.includes("requestMailboxRef.current"));
  // The active IMAP folder has its own fallback poll, but POP3 must use
