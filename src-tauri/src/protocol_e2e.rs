@@ -196,6 +196,10 @@ fn smtp_imap_pop3_roundtrip() {
 
     // This is the isolated GreenMail fixture, not an external account.
     let original_id = original.id.clone();
+    storage::apply_message_action(&paths, &pop3_account.id, &original_id, "archive").unwrap();
+    storage::apply_message_action(&paths, &pop3_account.id, &original_id, "spam").unwrap();
+    storage::apply_message_action(&paths, &pop3_account.id, &original_id, "delete").unwrap();
+    assert_eq!(storage::apply_message_action(&paths, &pop3_account.id, &original_id, "restore").unwrap().folder, "Arquivados");
     storage::apply_message_action(&paths, &pop3_account.id, &original_id, "delete")
         .expect("move POP3 message to local Trash");
     let deleted = storage::load_message_for_permanent_delete(&paths, &pop3_account.id, &original_id)
@@ -218,6 +222,33 @@ fn smtp_imap_pop3_roundtrip() {
         "permanent delete must reject an Inbox UID even if called directly");
     assert!(imap_sync::test_find_subject(&imap_account, "INBOX", &subject).unwrap());
 
+    assert!(imap_sync::prepare_folder_deletion(&imap_account, "INBOX").is_err());
+    imap_sync::create_folder(&imap_account, "Trash").expect("create isolated Trash");
+    let first = format!("From: seven@test.local\\r\\nTo: seven@test.local\\r\\nSubject: Trash before confirmation {marker}\\r\\n\\r\\nold");
+    let second = format!("From: seven@test.local\\r\\nTo: seven@test.local\\r\\nSubject: Trash after confirmation {marker}\\r\\n\\r\\nnew");
+    imap_sync::append_raw_message(&imap_account, "Trash", first.as_bytes()).unwrap();
+    match imap_sync::prepare_folder_deletion(&imap_account, "Trash") {
+        Ok(mut plan) => {
+            assert_eq!(plan.uids.len(), 1);
+            imap_sync::append_raw_message(&imap_account, "Trash", second.as_bytes()).unwrap();
+            let original_generation = plan.uid_validity;
+            plan.uid_validity = if original_generation == 1 { 2 } else { 1 };
+            assert!(imap_sync::execute_folder_deletion(&paths, &imap_account, &plan).is_err());
+            plan.uid_validity = original_generation;
+            assert_eq!(imap_sync::execute_folder_deletion(&paths, &imap_account, &plan).unwrap(), 1);
+            assert!(!imap_sync::test_find_subject(&imap_account, "Trash", &format!("Trash before confirmation {marker}")).unwrap());
+            assert!(imap_sync::test_find_subject(&imap_account, "Trash", &format!("Trash after confirmation {marker}")).unwrap());
+            let deleted_id = imap_sync::remote_message_id(&imap_account.id, "Trash", plan.uid_validity, plan.uids[0]);
+            assert!(storage::message_is_tombstoned(&paths, &imap_account.id, &deleted_id).unwrap());
+        }
+        Err(reason) => {
+            // A server without UIDPLUS is deliberately unsupported, rather than
+            // risking a global EXPUNGE. The message must remain untouched.
+            assert!(reason.contains("não oferece exclusão segura por UID"), "{reason}");
+            assert!(imap_sync::test_find_subject(&imap_account, "Trash", &format!("Trash before confirmation {marker}")).unwrap());
+        }
+    }
+    assert!(imap_sync::test_find_subject(&imap_account, "INBOX", &subject).unwrap());
 }
 
 
