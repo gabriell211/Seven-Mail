@@ -736,11 +736,15 @@ fn list_mail_folders_blocking(account_id: String) -> Result<Vec<MailFolder>, Str
         .find(|item| item.id == account_id)
         .ok_or_else(|| "Conta não encontrada.".to_string())?;
     if account.incoming_protocol.eq_ignore_ascii_case("pop3") {
-        // POP3 does not expose remote folders. Showing Archive/Spam/Trash here
-        // would make the UI claim capabilities the protocol does not have.
-        Ok(vec![
-            MailFolder { name: "Caixa de entrada".into(), path: "INBOX".into(), role: "inbox".into() },
-        ])
+        // POP3 exposes only a remote inbox. The remaining folders are local.
+        Ok([
+            ("Caixa de entrada", "INBOX", "inbox"),
+            ("Rascunhos", "local:Drafts", "drafts"),
+            ("Enviados", "local:Sent", "sent"),
+            ("Arquivados", "local:Archive", "archive"),
+            ("Spam", "local:Junk", "spam"),
+            ("Lixeira", "local:Trash", "trash"),
+        ].into_iter().map(|(name,path,role)| MailFolder { name: name.into(), path: path.into(), role: role.into() }).collect())
     } else {
         imap_sync::list_folders(&account)
     }
