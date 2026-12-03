@@ -362,10 +362,13 @@ fn folder_identity(path: &str, attributes: &[NameAttribute<'_>]) -> (String, Str
     if matches!(leaf.as_str(), "junk" | "spam" | "lixo eletrônico" | "lixo eletronico") {
         return ("Spam".into(), "spam".into());
     }
-    if matches!(leaf.as_str(), "trash" | "deleted items" | "lixeira") {
+    if matches!(leaf.as_str(), "trash" | "deleted items" | "deleted messages" | "deleted" | "bin" | "lixeira" | "itens excluídos" | "itens excluidos") {
         return ("Lixeira".into(), "trash".into());
     }
 
+    if matches!(leaf.as_str(), "archive" | "archives" | "all mail" | "arquivados" | "arquivo") {
+        return ("Arquivados".into(), "archive".into());
+    }
     (path.to_owned(), "custom".into())
 }
 
@@ -704,24 +707,29 @@ async fn special_folders(
         .map_err(|error| format!("Falha ao receber pastas IMAP: {error}"))?;
 
     let mut folders = SpecialFolders::default();
+    let mut inferred = SpecialFolders::default();
     for name in names {
         let attributes = name.attributes();
-        if folders.archive.is_none()
-            && attributes.iter().any(|value| matches!(value, NameAttribute::Archive | NameAttribute::All))
-        {
-            folders.archive = Some(name.name().to_owned());
+        if attributes.iter().any(|value| matches!(value, NameAttribute::NoSelect)) {
+            continue;
         }
-        if folders.trash.is_none()
-            && attributes.iter().any(|value| matches!(value, NameAttribute::Trash))
-        {
-            folders.trash = Some(name.name().to_owned());
-        }
-        if folders.junk.is_none()
-            && attributes.iter().any(|value| matches!(value, NameAttribute::Junk))
-        {
-            folders.junk = Some(name.name().to_owned());
+        let path = name.name();
+        let (_, role) = folder_identity(path, attributes);
+        let (preferred, fallback, explicit) = match role.as_str() {
+            "archive" => (&mut folders.archive, &mut inferred.archive, attributes.iter().any(|v| matches!(v, NameAttribute::Archive | NameAttribute::All))),
+            "trash" => (&mut folders.trash, &mut inferred.trash, attributes.iter().any(|v| matches!(v, NameAttribute::Trash))),
+            "spam" => (&mut folders.junk, &mut inferred.junk, attributes.iter().any(|v| matches!(v, NameAttribute::Junk))),
+            _ => continue,
+        };
+        if explicit {
+            if preferred.is_none() { *preferred = Some(path.to_owned()); }
+        } else if fallback.is_none() {
+            *fallback = Some(path.to_owned());
         }
     }
+    folders.archive = folders.archive.or(inferred.archive);
+    folders.trash = folders.trash.or(inferred.trash);
+    folders.junk = folders.junk.or(inferred.junk);
 
     Ok(folders)
 }
@@ -798,14 +806,18 @@ async fn apply_remote_action(
                     .and_then(|value| value.as_str())
                     .unwrap_or("archive");
                 match target {
-                    "archive" => folders.archive.as_deref().unwrap_or("Archive"),
-                    "trash" => folders.trash.as_deref().unwrap_or("Trash"),
-                    "spam" => folders.junk.as_deref().unwrap_or("Junk"),
+                    "archive" => folders.archive.as_deref().ok_or_else(|| "O servidor não informou uma pasta de Arquivo válida.".to_string())?,
+                    "trash" => folders.trash.as_deref().ok_or_else(|| "O servidor não informou uma pasta de Lixeira válida.".to_string())?,
+                    "spam" => folders.junk.as_deref().ok_or_else(|| "O servidor não informou uma pasta de Spam válida.".to_string())?,
                     "inbox" => "INBOX",
                     _ => return Err("Destino IMAP não suportado.".to_string()),
                 }
             };
 
+            let source = operation.payload.get("mailbox").and_then(|value| value.as_str()).unwrap_or("INBOX");
+            if source == mailbox || (source.eq_ignore_ascii_case("INBOX") && mailbox.eq_ignore_ascii_case("INBOX")) {
+                return Ok(());
+            }
             session
                 .uid_mv(remote_id, mailbox)
                 .await
@@ -1039,5 +1051,21 @@ mod generation_tests {
         operation.payload["remoteId"] = serde_json::json!("1");
         operation.payload.as_object_mut().unwrap().remove("messageId");
         assert!(!action_matches_generation(&operation, "INBOX", 11));
+    }
+}
+
+#[cfg(test)]
+mod special_folder_tests {
+    use super::folder_identity;
+    use async_imap::types::NameAttribute;
+
+    #[test]
+    fn recognizes_localized_and_nested_special_folders() {
+        for (path, role) in [("INBOX.Lixeira", "trash"), ("Deleted Messages", "trash"), ("INBOX/Spam", "spam"), ("INBOX.Arquivo", "archive"), ("Sent Items", "sent"), ("Rascunhos", "drafts")] {
+            assert_eq!(folder_identity(path, &[]).1, role);
+        }
+        assert_eq!(folder_identity("Custom", &[NameAttribute::Junk]).1, "spam");
+        assert_eq!(folder_identity("Custom", &[NameAttribute::Trash]).1, "trash");
+        assert_eq!(folder_identity("Custom", &[]).1, "custom");
     }
 }
