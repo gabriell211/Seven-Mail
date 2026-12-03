@@ -539,6 +539,8 @@ pub fn update_cached_remote_flags(
     paths: &AppPaths,
     account_id: &str,
     remote_folder: &str,
+    folder_label: &str,
+    pending_moves: &std::collections::HashSet<String>,
     uid_validity: u32,
     uid: u32,
     is_read: bool,
@@ -565,9 +567,11 @@ pub fn update_cached_remote_flags(
         message.remote_id.as_deref() != Some(uid.to_string().as_str()) {
         return Err("Identidade da mensagem IMAP diverge do arquivo.".into());
     }
-    if message.is_read == is_read && message.is_flagged == is_flagged {
+    let restore_label = !pending_moves.contains(&id) && message.folder != folder_label;
+    if message.is_read == is_read && message.is_flagged == is_flagged && !restore_label {
         return Ok(true);
     }
+    if restore_label { message.folder = folder_label.to_owned(); }
     message.is_read = is_read;
     message.is_flagged = is_flagged;
     cache_message(paths, &message)?;
@@ -639,6 +643,21 @@ fn list_operations(dir: &Path) -> Result<Vec<QueueOperation>, String> {
 
     operations.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok(operations)
+}
+
+pub fn pending_move_message_ids(paths: &AppPaths, account_id: &str) -> Result<std::collections::HashSet<String>, String> {
+    let _guard = queue_guard()?;
+    let mut ids = std::collections::HashSet::new();
+    for dir in [&paths.pending, &paths.processing] {
+        for op in list_operations(dir)? {
+            if op.account_id == account_id && op.kind == "move" {
+                if let Some(id) = op.payload.get("messageId").and_then(|v| v.as_str()) {
+                    ids.insert(id.to_owned());
+                }
+            }
+        }
+    }
+    Ok(ids)
 }
 
 pub fn list_queue(paths: &AppPaths) -> Result<Vec<QueueOperation>, String> {
@@ -1020,6 +1039,12 @@ pub fn apply_message_action(
     }
 
     let mut message = read_json::<MailMessage>(&path)?;
+    if message.account_id != account_id || message.id != message_id || message_is_tombstoned(paths, account_id, message_id)? {
+        return Err("Identidade de mensagem inválida ou excluída.".into());
+    }
+    if matches!(action, "archive" | "delete" | "spam" | "inbox") && pending_move_message_ids(paths, account_id)?.contains(message_id) {
+        return Err("Aguarde a confirmação da movimentação anterior.".into());
+    }
 
     match action {
         "read" => message.is_read = true,
