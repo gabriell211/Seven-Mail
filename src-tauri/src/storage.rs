@@ -299,7 +299,64 @@ pub fn search_cached_message_ids(
     Ok(matches)
 }
 
+// Durable identity-only tombstones live outside the evictable cache.
+fn message_tombstone_path(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<PathBuf, String> {
+    safe_component(account_id)?;
+    safe_component(message_id)?;
+    Ok(paths.root.join("state").join("message-tombstones").join(account_id).join(format!("{message_id}.json")))
+}
+
+pub fn message_is_tombstoned(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<bool, String> {
+    message_tombstone_path(paths, account_id, message_id)?.try_exists().map_err(io_error)
+}
+
+pub fn list_message_tombstones(paths: &AppPaths, account_id: &str) -> Result<Vec<String>, String> {
+    safe_component(account_id)?;
+    let dir = paths.root.join("state").join("message-tombstones").join(account_id);
+    if !dir.try_exists().map_err(io_error)? { return Ok(Vec::new()); }
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(dir).map_err(io_error)? {
+        let path = entry.map_err(io_error)?.path();
+        if path.extension().and_then(|v| v.to_str()) != Some("json") { continue; }
+        let id = path.file_stem().and_then(|v| v.to_str()).ok_or("Identificador de exclusão inválido.")?;
+        safe_component(id)?;
+        ids.push(id.to_owned());
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+pub fn tombstone_message(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<(), String> {
+    let marker = message_tombstone_path(paths, account_id, message_id)?;
+    if !marker.try_exists().map_err(io_error)? {
+        write_json(&marker, &serde_json::json!({"deleted": true}))?;
+    }
+    for path in [
+        paths.message_cache.join(account_id).join(format!("{message_id}.json")),
+        search_index_path(paths, account_id, message_id)?,
+        raw_message_path(paths, account_id, message_id)?,
+    ] {
+        match fs::remove_file(path) {
+            Ok(()) => {},
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+    Ok(())
+}
+
+pub fn load_message_for_permanent_delete(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<MailMessage, String> {
+    safe_component(account_id)?;
+    safe_component(message_id)?;
+    let message: MailMessage = read_json(&paths.message_cache.join(account_id).join(format!("{message_id}.json")))?;
+    if message.account_id != account_id || message.id != message_id || !matches!(message.folder.as_str(), "Spam" | "Lixeira") {
+        return Err("Exclusão definitiva permitida somente para mensagens em Spam ou Lixeira.".into());
+    }
+    Ok(message)
+}
+
 pub fn cache_message(paths: &AppPaths, message: &MailMessage) -> Result<(), String> {
+    if message_is_tombstoned(paths, &message.account_id, &message.id)? { return Ok(()); }
     safe_component(&message.account_id)?;
     safe_component(&message.id)?;
     let path = paths
@@ -321,6 +378,7 @@ fn raw_message_path(paths: &AppPaths, account_id: &str, message_id: &str) -> Res
 }
 
 pub fn cache_raw_message(paths: &AppPaths, account_id: &str, message_id: &str, raw: &[u8]) -> Result<(), String> {
+    if message_is_tombstoned(paths, account_id, message_id)? { return Ok(()); }
     let path = raw_message_path(paths, account_id, message_id)?;
     let parent = path.parent().ok_or_else(|| "Caminho de mensagem inválido.".to_string())?;
     fs::create_dir_all(parent).map_err(io_error)?;
@@ -407,8 +465,14 @@ pub fn list_cached_messages(paths: &AppPaths, account_id: Option<&str>) -> Resul
         None => collect_messages(&paths.message_cache, &mut messages)?,
     }
 
-    messages.sort_by(|a, b| b.received_at.cmp(&a.received_at));
-    Ok(messages)
+    let mut visible = Vec::with_capacity(messages.len());
+    for message in messages {
+        if !message_is_tombstoned(paths, &message.account_id, &message.id)? {
+            visible.push(message);
+        }
+    }
+    visible.sort_by(|a, b| b.received_at.cmp(&a.received_at));
+    Ok(visible)
 }
 
 /// Detach unverified or stale remote identities before accepting a new
@@ -532,18 +596,7 @@ pub fn reconcile_remote_uids(
         if !remote_uid_missing(remote_uids, uid) {
             continue;
         }
-        let path = paths.message_cache.join(account_id).join(format!("{}.json", message.id));
-        if path.exists() {
-            fs::remove_file(&path).map_err(io_error)?;
-        }
-        let index = search_index_path(paths, account_id, &message.id)?;
-        if index.exists() {
-            fs::remove_file(index).map_err(io_error)?;
-        }
-        let raw = raw_message_path(paths, account_id, &message.id)?;
-        if raw.exists() {
-            fs::remove_file(raw).map_err(io_error)?;
-        }
+        tombstone_message(paths, account_id, &message.id)?;
         removed += 1;
     }
     Ok(removed)
@@ -1204,6 +1257,9 @@ pub fn prune_message_cache(paths: &AppPaths, retention_days: u32) -> Result<usiz
     let mut removed = 0usize;
 
     for message in messages {
+        // POP3 and imported messages can be the only local copy; retention
+        // must not erase their contents or cause a subsequent UIDL reimport.
+        if message.remote_folder.as_deref() == Some("POP3") || message.remote_id.is_none() { continue; }
         let Ok(received) = chrono::DateTime::parse_from_rfc3339(&message.received_at) else {
             continue;
         };
