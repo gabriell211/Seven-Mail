@@ -167,15 +167,12 @@ fn parse_message(
         .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     let body_text = parsed.body_text(0).map(|value| value.into_owned());
-    let body_html = parsed.body_html(0).map(|value| value.into_owned());
+    let body_html = crate::interchange::body_html_with_inline_images(&parsed);
     let preview = parsed
         .body_preview(180)
         .map(|value| value.into_owned())
         .unwrap_or_default();
-    let attachment_names = (0..parsed.attachment_count())
-        .filter_map(|index| parsed.attachment(index as u32))
-        .map(|part| part.attachment_name().unwrap_or("anexo").to_string())
-        .collect::<Vec<_>>();
+    let attachment_names = crate::interchange::visible_attachment_names(&parsed);
 
     Some(MailMessage {
         id: remote_message_id(&account.id, remote_folder, uid_validity, uid),
@@ -193,7 +190,7 @@ fn parse_message(
         is_read,
         is_flagged,
         is_pinned: false,
-        has_attachments: parsed.attachment(0).is_some(),
+        has_attachments: !attachment_names.is_empty(),
         body_html,
         body_text,
         categories: Vec::new(),
