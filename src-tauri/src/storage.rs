@@ -982,9 +982,8 @@ pub fn apply_message_action(
         _ => return Err("Ação de mensagem não suportada.".to_string()),
     }
 
-    write_json(&path, &message)?;
-
     if matches!(action, "pin" | "unpin") || message.remote_id.is_none() || message.remote_folder.as_deref() == Some("POP3") {
+        write_json(&path, &message)?;
         return Ok(message);
     }
 
@@ -1014,6 +1013,9 @@ pub fn apply_message_action(
         },
     )?;
 
+    // Persist the intent before presenting the local change. A queue write
+    // failure must not make the message appear moved on the client.
+    write_json(&path, &message)?;
     Ok(message)
 }
 
