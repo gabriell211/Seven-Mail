@@ -31,3 +31,25 @@ test("IMAP moves require server discovery and never globally expunge",()=>{
  assert.doesNotMatch(rust,/\.expunge\(/);
  for(const guessed of ["Trash","Junk","Archive"])assert.ok(!rust.includes('as_deref().unwrap_or("'+guessed+'")'));
 });
+
+test("permanent delete requires confirmation, account scope and verified remote identity",()=>{
+ const app=read("../src/App.tsx"),rust=read("../src-tauri/src/imap_sync.rs"),storage=read("../src-tauri/src/storage.rs");
+ assert.ok(app.includes("Esta ação não pode ser desfeita"));
+ assert.ok(app.includes('allowed.has(message.accountId)'));
+ assert.ok(app.includes("Excluir definitivamente"));
+ assert.ok(app.includes("mensagens sincronizadas"));
+ assert.ok(rust.includes('folders.trash.as_deref() != Some(source) && folders.junk.as_deref() != Some(source)'));
+ assert.ok(rust.includes("message.id != remote_message_id"));
+ assert.ok(rust.includes("remaining.contains(&uid)"));
+ assert.doesNotMatch(rust,/\.expunge\(/);
+ assert.ok(storage.includes('join("message-tombstones")'));
+ assert.ok(storage.includes('message_is_tombstoned(paths, &message.account_id, &message.id)'));
+});
+test("cloud tombstones cannot silently overwrite another account or revive deleted identities",()=>{
+ const cloud=read("../src/lib/neon.ts"),pop3=read("../src-tauri/src/pop3_sync.rs");
+ assert.ok(cloud.includes('syncCloudMessageTombstones'));
+ assert.ok(cloud.includes('ignoreDuplicates:true'));
+ assert.ok(cloud.includes('.eq("owner_id",owner).eq("account_id",accountId).eq("id",id).eq("updated_at",row.updated_at).is("deleted_at",null)'));
+ assert.ok(cloud.includes('bridge.applyMessageTombstones(accountId,missing)'));
+ assert.ok(pop3.includes('storage::message_is_tombstoned(paths, &account.id, &message_id(&account.id, uid))'));
+});
