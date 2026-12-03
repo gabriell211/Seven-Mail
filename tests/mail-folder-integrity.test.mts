@@ -77,3 +77,15 @@ test("local restore preserves archive origin and IMAP allows explicit destinatio
  assert.ok(storage.includes('join("local-restore")'));
  assert.ok(storage.includes('local_only && matches!(action, "delete" | "spam")'));
 });
+
+test("server draft editing preserves the original and does not inject unsanitized HTML",()=>{
+ const app=read("../src/App.tsx"),policy=read("../src/lib/mail-html-policy.ts");
+ assert.ok(app.includes("Editar cópia local do rascunho"));
+ assert.ok(app.includes("doc.payload.sourceDraftId===message.id"));
+ assert.ok(app.includes("await bridge.stageMessageAttachments(id,message.accountId,message.id)"));
+ assert.ok(app.includes('sanitizeImportedDraftHtml(message.bodyHtml??"")'));
+ assert.ok(app.includes("openDraft(saved.payload)"));
+ assert.ok(policy.includes('document.createElement("template")'));
+ assert.ok(policy.includes('safeMailImage(node.getAttribute("src")??"",false)'));
+ assert.ok(policy.includes('if(policy==="drop")return'));
+});
