@@ -60,3 +60,20 @@ test("failed IMAP moves recover the server-confirmed folder and avoid duplicate 
  assert.ok(storage.includes('Aguarde a confirmação da movimentação anterior.'));
  assert.ok(imap.includes('let pending_moves = storage::pending_move_message_ids'));
 });
+
+test("full remote emptying confirms an exact UID snapshot and protects newer arrivals",()=>{
+ const app=read("../src/App.tsx"),imap=read("../src-tauri/src/imap_sync.rs");
+ assert.ok(app.includes("inclusive as ainda não baixadas"));
+ assert.ok(app.includes("plan.accountId!==account.id||plan.mailbox!==folder.path"));
+ assert.ok(imap.includes("validity != plan.uid_validity"));
+ assert.ok(imap.includes("plan.uids.chunks(100)"));
+ assert.ok(imap.includes("session.uid_expunge(&uid_set)"));
+ assert.doesNotMatch(imap,/\.expunge\(/);
+});
+test("local restore preserves archive origin and IMAP allows explicit destination",()=>{
+ const app=read("../src/App.tsx"),storage=read("../src-tauri/src/storage.rs");
+ assert.ok(app.includes("Restaurar para a pasta original"));
+ assert.ok(app.includes("Restaurar mensagem para outra pasta"));
+ assert.ok(storage.includes('join("local-restore")'));
+ assert.ok(storage.includes('local_only && matches!(action, "delete" | "spam")'));
+});
