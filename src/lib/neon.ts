@@ -417,7 +417,7 @@ export async function syncCloudMessageTombstones(accountId: string): Promise<voi
       const deleted = new Date().toISOString();
       // Reserve a tombstoned row even when another device has not uploaded it.
       const redacted = {owner_id:owner,account_id:accountId,id,folder:"Excluídos",subject:"",preview:"",sender:{},recipients:[],received_at:deleted,body_html:null,body_text:null,categories:[],deleted_at:deleted};
-      const insert = await client.from("desktop_mail_messages").upsert(redacted,{onConflict:"id",ignoreDuplicates:true,defaultToNull:false});
+      const insert = await client.from("desktop_mail_messages").upsert([redacted],{onConflict:"id",ignoreDuplicates:true,defaultToNull:false});
       if (insert.error) throw new Error(errorMessage(insert.error));
       await checkOwner();
       const read = await client.from("desktop_mail_messages").select("id,updated_at,deleted_at").eq("owner_id",owner).eq("account_id",accountId).eq("id",id).limit(1);
