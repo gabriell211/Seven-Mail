@@ -893,6 +893,89 @@ pub fn permanently_delete(paths: &AppPaths, account: &AccountProfile, message: &
     })
 }
 
+/// The UI must confirm the exact server snapshot, including uncached UIDs.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDeletionPlan {
+    pub account_id: String,
+    pub mailbox: String,
+    pub uid_validity: u32,
+    pub uids: Vec<u32>,
+}
+
+async fn validate_delete_mailbox(session: &mut async_imap::Session<ImapStream>, account: &AccountProfile, mailbox: &str) -> Result<u32, String> {
+    let folders = bounded(account, "LIST delete folders", special_folders(session)).await?;
+    if folders.trash.as_deref() != Some(mailbox) && folders.junk.as_deref() != Some(mailbox) {
+        return Err("Somente Lixeira ou Spam confirmados pelo servidor podem ser esvaziados.".into());
+    }
+    let selected = bounded(account, "SELECT delete folder", async {
+        session.select(mailbox).await.map_err(|e| e.to_string())
+    }).await?;
+    let validity = validated_uid_validity(selected.uid_validity)?;
+    let capabilities = session.capabilities().await.map_err(|e| e.to_string())?;
+    if !capabilities.has_str("UIDPLUS") && !capabilities.has_str("IMAP4rev2") {
+        return Err("Servidor não oferece exclusão segura por UID.".into());
+    }
+    Ok(validity)
+}
+
+pub fn prepare_folder_deletion(account: &AccountProfile, mailbox: &str) -> Result<RemoteDeletionPlan, String> {
+    let _guard = AccountOperationGuard::acquire(&account.id)?;
+    async_std::task::block_on(async {
+        let mut session = login(account).await?;
+        let uid_validity = validate_delete_mailbox(&mut session, account, mailbox).await?;
+        let mut uids: Vec<_> = bounded(account, "UID SEARCH deletion preview", async {
+            session.uid_search("ALL").await.map_err(|e| e.to_string())
+        }).await?.into_iter().collect();
+        uids.sort_unstable();
+        if uids.len() > 100_000 || uids.contains(&0) {
+            return Err("Pasta muito grande ou identidade inválida; exclua em lotes menores.".into());
+        }
+        let _ = session.logout().await;
+        Ok(RemoteDeletionPlan { account_id: account.id.clone(), mailbox: mailbox.to_owned(), uid_validity, uids })
+    })
+}
+
+pub fn execute_folder_deletion(paths: &AppPaths, account: &AccountProfile, plan: &RemoteDeletionPlan) -> Result<usize, String> {
+    if plan.account_id != account.id || plan.uid_validity == 0 || plan.uids.len() > 100_000 ||
+        plan.uids.contains(&0) || plan.uids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("Plano de exclusão inválido.".into());
+    }
+    let _guard = AccountOperationGuard::acquire(&account.id)?;
+    async_std::task::block_on(async {
+        let mut session = login(account).await?;
+        let validity = validate_delete_mailbox(&mut session, account, &plan.mailbox).await?;
+        if validity != plan.uid_validity {
+            return Err("A identidade da pasta mudou; confirme novamente.".into());
+        }
+        let mut confirmed = 0usize;
+        // Do not search ALL again to select deletion targets. New arrivals
+        // after the user's confirmation must remain untouched.
+        for batch in plan.uids.chunks(100) {
+            let uid_set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let remaining = bounded(account, "UID EXPUNGE confirmed batch", async {
+                let flags = session.uid_store(&uid_set, "+FLAGS.SILENT (\\Deleted)").await.map_err(|e| e.to_string())?;
+                let _: Vec<_> = flags.try_collect().await.map_err(|e| e.to_string())?;
+                let expunged = session.uid_expunge(&uid_set).await.map_err(|e| e.to_string())?;
+                let _: Vec<_> = expunged.try_collect().await.map_err(|e| e.to_string())?;
+                session.uid_search(format!("UID {uid_set}")).await.map_err(|e| e.to_string())
+            }).await.map_err(|e| format!("{confirmed} exclusões confirmadas; falha no lote seguinte: {e}"))?;
+            for uid in batch {
+                if !remaining.contains(uid) {
+                    let id = remote_message_id(&account.id, &plan.mailbox, validity, *uid);
+                    storage::tombstone_message(paths, &account.id, &id)?;
+                    confirmed += 1;
+                }
+            }
+            if batch.iter().any(|uid| remaining.contains(uid)) {
+                return Err(format!("{confirmed} exclusões confirmadas; o servidor manteve parte do lote."));
+            }
+        }
+        let _ = session.logout().await;
+        Ok(confirmed)
+    })
+}
+
 fn validate_folder_name(value: &str) -> Result<String, String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 200 || value.chars().any(char::is_control) {
