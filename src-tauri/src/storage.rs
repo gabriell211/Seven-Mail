@@ -1020,6 +1020,16 @@ pub fn retry_later(paths: &AppPaths, operation_id: &str) -> Result<(), String> {
 }
 
 
+fn local_restore_path(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<PathBuf, String> {
+    safe_component(account_id)?;
+    safe_component(message_id)?;
+    Ok(paths.root.join("state").join("local-restore").join(account_id).join(format!("{message_id}.json")))
+}
+
+fn local_restore_label(value: &str) -> bool {
+    matches!(value, "Caixa de entrada" | "Enviados" | "Rascunhos" | "Arquivados")
+}
+
 pub fn apply_message_action(
     paths: &AppPaths,
     account_id: &str,
@@ -1044,6 +1054,24 @@ pub fn apply_message_action(
     }
     if matches!(action, "archive" | "delete" | "spam" | "inbox") && pending_move_message_ids(paths, account_id)?.contains(message_id) {
         return Err("Aguarde a confirmação da movimentação anterior.".into());
+    }
+
+    let local_only = message.remote_id.is_none() || message.remote_folder.as_deref() == Some("POP3");
+    let restore_path = local_restore_path(paths, account_id, message_id)?;
+    if action == "restore" {
+        if !local_only || !matches!(message.folder.as_str(), "Spam" | "Lixeira") {
+            return Err("Restauração automática disponível somente para mensagens locais em Spam ou Lixeira.".into());
+        }
+        let origin = if restore_path.try_exists().map_err(io_error)? {
+            read_json::<String>(&restore_path)?
+        } else { "Caixa de entrada".into() };
+        message.folder = if local_restore_label(&origin) { origin } else { "Caixa de entrada".into() };
+        write_json(&path, &message)?;
+        return Ok(message);
+    }
+    if local_only && matches!(action, "delete" | "spam") && local_restore_label(&message.folder) {
+        // Keep the original folder even if the user later moves Spam -> Trash.
+        write_json(&restore_path, &message.folder)?;
     }
 
     match action {
@@ -1183,6 +1211,12 @@ pub fn move_message_to_folder(
     }
 
     let mut message = read_json::<MailMessage>(&path)?;
+    if message.account_id != account_id || message.id != message_id || message_is_tombstoned(paths, account_id, message_id)? {
+        return Err("Identidade de mensagem inválida ou excluída.".into());
+    }
+    if pending_move_message_ids(paths, account_id)?.contains(message_id) {
+        return Err("Aguarde a confirmação da movimentação anterior.".into());
+    }
     let source_mailbox = message.remote_folder.clone().unwrap_or_else(|| "INBOX".to_string());
 
     if message.remote_id.is_none() || message.remote_folder.as_deref() == Some("POP3") {
@@ -1192,8 +1226,6 @@ pub fn move_message_to_folder(
     // The source folder remains authoritative until the server applies the move.
     // Updating the remote folder optimistically would bind its UID to a different mailbox.
     message.folder = target_label.trim().to_string();
-    write_json(&path, &message)?;
-
     queue_operation(
         paths,
         &QueueOperation {
@@ -1211,6 +1243,7 @@ pub fn move_message_to_folder(
         },
     )?;
 
+    write_json(&path, &message)?;
     Ok(message)
 }
 
