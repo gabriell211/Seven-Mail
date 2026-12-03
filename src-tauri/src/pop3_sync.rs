@@ -366,11 +366,17 @@ pub fn sync_latest(paths: &AppPaths, account: &AccountProfile, limit: u32) -> Re
         let mut stream = connect_bounded(account).await?;
         let entries = async_std::future::timeout(timeout_for(account), uidl(&mut stream)).await
             .map_err(|_| "Tempo limite UIDL POP3 excedido.".to_string())??;
-        let cached: HashSet<String> = storage::list_cached_messages(paths, Some(&account.id))?
+        let mut cached: HashSet<String> = storage::list_cached_messages(paths, Some(&account.id))?
             .into_iter()
             .filter(|message| message.remote_folder.as_deref() == Some("POP3"))
             .filter_map(|message| message.remote_id)
             .collect();
+
+        for (_, uid) in &entries {
+            if storage::message_is_tombstoned(paths, &account.id, &message_id(&account.id, uid))? {
+                cached.insert(uid.clone());
+            }
+        }
 
         let sizes = async_std::future::timeout(timeout_for(account), list_sizes(&mut stream)).await
             .map_err(|_| "Tempo limite LIST POP3 excedido.".to_string())??;
