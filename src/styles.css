@@ -1328,13 +1328,12 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .mail-transfer-status>summary::-webkit-details-marker{display:none}
 .mail-transfer-status>summary:hover,.mail-transfer-status[open]>summary{color:var(--accent);border-color:var(--accent)}
 .mail-transfer-status>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.mail-transfer-details{position:absolute;right:0;top:calc(100% + 6px);z-index:90;display:flex;flex-direction:column;gap:8px;width:min(330px,calc(100vw - 32px));max-height:60vh;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--solid);color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.15);white-space:normal;overflow-wrap:anywhere}
+.mail-transfer-details{position:static;display:flex;flex-direction:column;gap:8px;width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--solid);color:var(--text);white-space:normal;overflow-wrap:anywhere}
 .mail-transfer-details small{color:var(--muted);line-height:1.4}
 .mail-transfer-details p{margin:0;line-height:1.4}
 .transfer-error{color:var(--danger-text,#d95656)}
 .transfer-feedback-detail{display:grid;gap:4px;padding-top:8px;border-top:1px solid var(--line)}
 .transfer-undo{white-space:nowrap;flex:none}
-@media(max-width:850px){.mail-transfer-status>summary>span{display:none}}
 @media print{.mail-transfer-status,.transfer-undo{display:none!important}}
 
 /* Compact received attachments directly above the message body. */
