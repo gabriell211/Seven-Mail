@@ -1964,3 +1964,51 @@ mod pst_interop_tests {
         assert_eq!(pst_integer(Some(&PropertyValue::Boolean(true))), None);
     }
 }
+
+
+#[cfg(test)]
+mod mime_attachment_regression {
+    use super::*;
+
+    #[test]
+    fn separates_signature_cid_from_explicit_and_unreferenced_attachments() {
+        let raw = concat!(
+            "From: sender@example.test\r\nTo: reader@example.test\r\nSubject: MIME fixture\r\n",
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n",
+            "--outer\r\nContent-Type: multipart/related; boundary=inner\r\n\r\n",
+            "--inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
+            "<p>Mensagem</p><img src=\"cid:logo@example.test\"><img src=\"cid:file@example.test\">\r\n",
+            "--inner\r\nContent-Type: image/png; name=logo.png\r\nContent-Disposition: inline\r\n",
+            "Content-ID: <logo@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n",
+            "--inner--\r\n",
+            "--outer\r\nContent-Type: application/pdf; name=report.pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n",
+            "Content-ID: <file@example.test>\r\n\r\n%PDF-1.4\r\n",
+            "--outer\r\nContent-Type: image/jpeg; name=photo.jpg\r\nContent-Disposition: attachment; filename=photo.jpg\r\n",
+            "Content-ID: <photo@example.test>\r\n\r\nphoto\r\n--outer--\r\n"
+        );
+        let parsed=MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let names=visible_attachment_names(&parsed);
+        assert!(!names.iter().any(|name|name=="logo.png"));
+        assert!(names.iter().any(|name|name=="report.pdf"));
+        assert!(names.iter().any(|name|name=="photo.jpg"));
+        let html=body_html_with_inline_images(&parsed).unwrap();
+        assert!(html.contains("data:image/png;base64,iVBORw0KGgo="));
+        assert!(html.contains("cid:file@example.test"));
+    }
+
+    #[test]
+    fn body_only_and_inline_signature_only_are_not_files() {
+        let raw=b"From: sender@example.test\r\nSubject: Normal\r\nContent-Type: text/plain\r\n\r\ntexto";
+        let parsed=MessageParser::default().parse(raw).unwrap();
+        assert!(visible_attachment_names(&parsed).is_empty());
+        let raw=concat!("From: sender@example.test\r\nMIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=b\r\n\r\n",
+            "--b\r\nContent-Type: text/html\r\n\r\n<img src='cid:logo'>\r\n",
+            "--b\r\nContent-Type: image/png\r\nContent-ID: <logo>\r\n",
+            "Content-Disposition: inline; filename=logo.png\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n");
+        let parsed=MessageParser::default().parse(raw.as_bytes()).unwrap();
+        assert!(visible_attachment_names(&parsed).is_empty());
+        assert!(body_html_with_inline_images(&parsed).unwrap().contains("data:image/png;base64,"));
+    }
+}
