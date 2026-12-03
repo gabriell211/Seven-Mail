@@ -596,13 +596,8 @@ pub fn send_queued_raw_with_checkpoint(
     }
 
     validate_attachment_count(attachments.len())?;
-    let mut mixed = if signature_images.is_empty() {
-        MultiPart::mixed().multipart(body_part)
-    } else {
-        let mut related=MultiPart::related().multipart(body_part);
-        for part in signature_images {related=related.singlepart(part);}
-        MultiPart::mixed().multipart(related)
-    };
+    let mut inline_parts = signature_images;
+    let mut file_parts = Vec::new();
     let mut attachment_bytes = 0u64;
     for attachment in attachments {
         let remaining = attachment_budget(attachment_bytes)?;
@@ -613,15 +608,24 @@ pub fn send_queued_raw_with_checkpoint(
         let content_type: ContentType = attachment_mime(&attachment.name)
             .parse()
             .map_err(|error| format!("MIME inválido para {}: {error}", attachment.name))?;
-        let part = if attachment.inline {
-            Attachment::new_inline(
-                attachment.content_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-            ).body(bytes, content_type)
+        if attachment.inline {
+            let id = attachment.content_id.as_deref().filter(|id| !id.is_empty() && !id.chars().any(char::is_control))
+                .ok_or("Imagem incorporada sem Content-ID válido.")?;
+            if !body_html.contains(&format!("cid:{id}")) { continue; }
+            inline_parts.push(Attachment::new_inline(id.to_owned()).body(bytes, content_type));
         } else {
-            Attachment::new(attachment.name).body(bytes, content_type)
-        };
-        mixed = mixed.singlepart(part);
+            file_parts.push(Attachment::new(attachment.name).body(bytes, content_type));
+        }
     }
+
+    let mut mixed = if inline_parts.is_empty() {
+        MultiPart::mixed().multipart(body_part)
+    } else {
+        let mut related = MultiPart::related().multipart(body_part);
+        for part in inline_parts { related = related.singlepart(part); }
+        MultiPart::mixed().multipart(related)
+    };
+    for part in file_parts { mixed = mixed.singlepart(part); }
 
     let message = builder.multipart(mixed).map_err(|error| error.to_string())?;
     let smime_sign = operation
