@@ -1057,6 +1057,47 @@ fn message_action_blocking(account_id: String, message_id: String, action: Strin
 }
 
 #[tauri::command]
+async fn permanently_delete_message(account_id: String, message_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || with_account_io(&account_id, || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        let account = storage::list_accounts(&paths)?.into_iter().find(|a| a.id == account_id)
+            .ok_or("Conta não encontrada.")?;
+        let message = storage::load_message_for_permanent_delete(&paths, &account_id, &message_id)?;
+        if account.incoming_protocol.eq_ignore_ascii_case("pop3") || message.remote_id.is_none() {
+            // POP3 deletion is local only; never send DELE to the server.
+            storage::tombstone_message(&paths, &account_id, &message_id)
+        } else {
+            imap_sync::permanently_delete(&paths, &account, &message)
+        }
+    })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_message_tombstones(account_id: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app_lock::require_unlocked()?;
+        storage::list_message_tombstones(&AppPaths::resolve()?, &account_id)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn apply_message_tombstones(account_id: String, message_ids: Vec<String>) -> Result<(), String> {
+    if message_ids.len() > 200 { return Err("Limite de registros de exclusão excedido.".into()); }
+    tauri::async_runtime::spawn_blocking(move || with_account_io(&account_id, || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        if !storage::list_accounts(&paths)?.iter().any(|a| a.id == account_id) {
+            return Err("Conta não encontrada.".into());
+        }
+        for id in message_ids {
+            storage::tombstone_message(&paths, &account_id, &id)?;
+        }
+        Ok(())
+    })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn move_message_to_folder(
     account_id: String,
     message_id: String,
@@ -1621,6 +1662,9 @@ pub fn run() {
             list_queue,
             flush_outbox,
             message_action,
+            permanently_delete_message,
+            list_message_tombstones,
+            apply_message_tombstones,
             move_message_to_folder,
             move_message_to_account,
             clear_cache,
