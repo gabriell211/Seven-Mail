@@ -224,13 +224,15 @@ fn smtp_imap_pop3_roundtrip() {
 
     assert!(imap_sync::prepare_folder_deletion(&imap_account, "INBOX").is_err());
     imap_sync::create_folder(&imap_account, "Trash").expect("create isolated Trash");
-    let first = format!("From: seven@test.local\\r\\nTo: seven@test.local\\r\\nSubject: Trash before confirmation {marker}\\r\\n\\r\\nold");
-    let second = format!("From: seven@test.local\\r\\nTo: seven@test.local\\r\\nSubject: Trash after confirmation {marker}\\r\\n\\r\\nnew");
+    let first = format!("From: seven@test.local\r\nTo: seven@test.local\r\nSubject: Trash before confirmation {marker}\r\n\r\nold");
+    let second = format!("From: seven@test.local\r\nTo: seven@test.local\r\nSubject: Trash after confirmation {marker}\r\n\r\nnew");
     imap_sync::append_raw_message(&imap_account, "Trash", first.as_bytes()).unwrap();
+    assert!(imap_sync::test_find_subject(&imap_account, "Trash", &format!("Trash before confirmation {marker}")).unwrap(), "fixture must contain a valid MIME subject before deletion");
     match imap_sync::prepare_folder_deletion(&imap_account, "Trash") {
         Ok(mut plan) => {
             assert_eq!(plan.uids.len(), 1);
             imap_sync::append_raw_message(&imap_account, "Trash", second.as_bytes()).unwrap();
+            assert!(imap_sync::test_find_subject(&imap_account, "Trash", &format!("Trash after confirmation {marker}")).unwrap(), "new arrival must exist before deletion");
             let original_generation = plan.uid_validity;
             plan.uid_validity = if original_generation == 1 { 2 } else { 1 };
             assert!(imap_sync::execute_folder_deletion(&paths, &imap_account, &plan).is_err());
