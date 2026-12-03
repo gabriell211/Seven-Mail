@@ -193,6 +193,31 @@ fn smtp_imap_pop3_roundtrip() {
     assert_eq!(same.subject, subject);
     assert_eq!(storage::read_raw_message(&paths, &second_account.id, &same.id)
         .expect("fresh source"), raw_before);
+
+    // This is the isolated GreenMail fixture, not an external account.
+    let original_id = original.id.clone();
+    storage::apply_message_action(&paths, &pop3_account.id, &original_id, "delete")
+        .expect("move POP3 message to local Trash");
+    let deleted = storage::load_message_for_permanent_delete(&paths, &pop3_account.id, &original_id)
+        .expect("message is in local Trash");
+    storage::tombstone_message(&paths, &pop3_account.id, &original_id).expect("persist local deletion");
+    assert!(storage::message_is_tombstoned(&paths, &pop3_account.id, &original_id).unwrap());
+    storage::cache_message(&paths, &deleted).expect("ignore stale cloud copy");
+    storage::cache_raw_message(&paths, &pop3_account.id, &original_id, &raw_before).expect("ignore stale raw copy");
+    assert!(storage::read_raw_message(&paths, &pop3_account.id, &original_id).is_err());
+    pop3_sync::sync_latest(&paths, &pop3_account, 25).expect("POP3 resync after local deletion");
+    assert!(!storage::list_cached_messages(&paths, Some(&pop3_account.id)).unwrap().iter().any(|m|m.id==original_id));
+    assert!(imap_sync::test_find_subject(&imap_account, "INBOX", &subject).unwrap(),
+        "POP3 local deletion must not delete the original server message");
+
+    let inbox_message = storage::list_cached_messages(&paths, Some(&imap_account.id)).unwrap()
+        .into_iter().find(|m|m.subject==subject && m.remote_folder.as_deref()==Some("INBOX"))
+        .expect("IMAP inbox identity");
+    assert!(storage::load_message_for_permanent_delete(&paths, &imap_account.id, &inbox_message.id).is_err());
+    assert!(imap_sync::permanently_delete(&paths, &imap_account, &inbox_message).is_err(),
+        "permanent delete must reject an Inbox UID even if called directly");
+    assert!(imap_sync::test_find_subject(&imap_account, "INBOX", &subject).unwrap());
+
 }
 
 
