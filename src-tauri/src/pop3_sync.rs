@@ -11,7 +11,7 @@ use async_std::{
     net::TcpStream,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::MessageParser;
 use std::{collections::{HashMap, HashSet}, hash::{Hash, Hasher}, sync::{LazyLock, Mutex}, time::Duration};
 
 type PopStream = BufReader<TlsStream<TcpStream>>;
