@@ -781,7 +781,6 @@ pub fn stage_message_attachments(
     }
     let directory = storage::prepare_attachment_directory(&paths.queue_attachments, operation_id)?;
     let mut output: Vec<crate::models::QueuedAttachment> = Vec::new();
-    let html = parsed.body_html(0).unwrap_or_default();
     for index in 0..parsed.attachment_count() {
         let Some(part) = parsed.attachment(index as u32) else { continue; };
         if inline_body_image(part, &html) { continue; }
