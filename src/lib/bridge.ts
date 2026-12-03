@@ -123,7 +123,7 @@ export const bridge = {
   cancelOperation: (operationId: string): Promise<boolean> => command("cancel_operation", { operationId }),
   listQueue: (): Promise<QueueOperation[]> => command("list_queue"),
   flushOutbox,
-  messageAction: (accountId: string, messageId: string, action: "read" | "unread" | "flag" | "unflag" | "pin" | "unpin" | "archive" | "delete" | "spam" | "inbox"): Promise<MailMessage> =>
+  messageAction: (accountId: string, messageId: string, action: "read" | "unread" | "flag" | "unflag" | "pin" | "unpin" | "archive" | "delete" | "spam" | "inbox" | "restore"): Promise<MailMessage> =>
     command("message_action", { accountId, messageId, action }),
   prepareFolderDeletion: (accountId: string, mailbox: string): Promise<RemoteDeletionPlan> => command("prepare_folder_deletion",{accountId,mailbox}),
   executeFolderDeletion: (plan: RemoteDeletionPlan): Promise<number> => command("execute_folder_deletion",{plan}),
