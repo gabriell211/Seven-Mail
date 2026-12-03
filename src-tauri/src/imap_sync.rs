@@ -9,7 +9,7 @@ use async_imap::{extensions::idle::IdleResponse, types::{Flag, NameAttribute}, C
 use async_native_tls::TlsConnector;
 use async_std::net::TcpStream;
 use futures::TryStreamExt;
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::MessageParser;
 
 // Both TCP and TLS use the same IMAP session machinery.
 trait ImapTransport: futures::io::AsyncRead + futures::io::AsyncWrite + Unpin + std::fmt::Debug + Send {}
