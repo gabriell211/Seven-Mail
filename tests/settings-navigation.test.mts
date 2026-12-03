@@ -54,3 +54,12 @@ test("app accent is applied globally, including the startup and lock screen deco
  assert.equal(new Set(ACCENT_PRESETS.map(({hue})=>accentTokens({hue,saturation:70,lightness:60}).action)).size,ACCENT_PRESETS.length);
  for(const fixed of ["rgba(111,96,244,.14)","rgba(103,87,230,.2)","rgba(103,87,230,.16)","rgba(55,45,115,.1)","rgba(55,45,115,.07)","rgba(110,82,255,.12)","rgba(115,87,255,.16)","rgba(104,77,255,.15)","rgba(113,83,255,.16)","background:linear-gradient(145deg,#ece9ff,#d9d4ff);color:#6254d9","background:#302c50;color:#c6beff"])assert.ok(!css.includes(fixed),fixed);
 });
+
+test("About tab exposes developer contact and Seven Desk without replacing update actions",()=>{
+ const nav=readFileSync(new URL("../src/components/SettingsNavigation.tsx",import.meta.url),"utf8");
+ const about=readFileSync(new URL("../src/components/SettingsAbout.tsx",import.meta.url),"utf8");
+ assert.ok(nav.includes('["about","Sobre","info"'));
+ for(const value of ["Gabriel Barcelos","barcelosgabriel211@gmail.com","https://seven-desk.com","Conheça o novo acesso remoto","Verificar atualizações","Notas da versão"])assert.ok(about.includes(value),value);
+ assert.ok(about.includes('openExternalLink(SEVEN_DESK_URL)'));
+ assert.ok(about.includes('openExternalLink(`mailto:${DEVELOPER_EMAIL}`)'));
+});

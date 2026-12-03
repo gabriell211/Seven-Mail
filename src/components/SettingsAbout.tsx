@@ -7,6 +7,8 @@ import { BrandLogo } from "./BrandLogo";
 import type { UpdateInfo } from "./UpdateBanner";
 
 const RELEASES_URL = "https://github.com/gabriell211/Seven-Mail/releases";
+const DEVELOPER_EMAIL = "barcelosgabriel211@gmail.com";
+const SEVEN_DESK_URL = "https://seven-desk.com";
 
 export function SettingsAbout({ runtime, onUpdateInfo }: {
   runtime?: RuntimeInfo;
@@ -39,13 +41,14 @@ export function SettingsAbout({ runtime, onUpdateInfo }: {
     }
   }
 
-  async function openReleaseNotes() {
+  async function openExternalLink(url: string) {
     setError("");
     try {
-      if (desktop) await openUrl(RELEASES_URL);
-      else window.open(RELEASES_URL, "_blank", "noopener,noreferrer");
+      if (desktop) await openUrl(url);
+      else if (url.startsWith("mailto:")) window.location.href = url;
+      else window.open(url, "_blank", "noopener,noreferrer");
     } catch (reason) {
-      setError(`Não foi possível abrir as notas da versão: ${reason instanceof Error ? reason.message : String(reason)}`);
+      setError(`Não foi possível abrir o link: ${reason instanceof Error ? reason.message : String(reason)}`);
     }
   }
 
@@ -59,14 +62,23 @@ export function SettingsAbout({ runtime, onUpdateInfo }: {
       </div>
     </div>
     <dl className="settings-about-details">
+      <div><dt>Desenvolvido por</dt><dd>Gabriel Barcelos</dd></div>
       <div><dt>Plataformas</dt><dd>Windows · Linux · macOS</dd></div>
       <div><dt>Licença do aplicativo</dt><dd>Não informada no repositório</dd></div>
     </dl>
+    <section aria-label="Contato e outros projetos">
+      <h3>Precisa de um sistema?</h3>
+      <p>Entre em contato para desenvolvimento de sistemas personalizados.</p>
+      <button type="button" className="secondary" onClick={() => void openExternalLink(`mailto:${DEVELOPER_EMAIL}`)}><Icon name="mail" size={16}/>{DEVELOPER_EMAIL}</button>
+      <h3>Conheça o novo acesso remoto</h3>
+      <p>Seven Desk — acesso remoto a computadores.</p>
+      <button type="button" className="secondary" onClick={() => void openExternalLink(SEVEN_DESK_URL)}><Icon name="monitor" size={16}/>seven-desk.com</button>
+    </section>
     <div className="settings-about-actions">
       <button type="button" className="primary" disabled={checking || !desktop} onClick={() => void checkUpdate()}>
         <Icon name="refresh" size={16}/>{checking ? "Verificando…" : "Verificar atualizações"}
       </button>
-      <button type="button" className="secondary" onClick={() => void openReleaseNotes()}>Notas da versão</button>
+      <button type="button" className="secondary" onClick={() => void openExternalLink(RELEASES_URL)}>Notas da versão</button>
     </div>
     {status && <p className="settings-update-status" role="status">{status}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
