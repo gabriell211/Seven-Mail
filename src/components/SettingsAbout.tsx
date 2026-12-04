@@ -9,6 +9,8 @@ import type { UpdateInfo } from "./UpdateBanner";
 const RELEASES_URL = "https://github.com/gabriell211/Seven-Mail/releases";
 const DEVELOPER_EMAIL = "barcelosgabriel211@gmail.com";
 const SEVEN_DESK_URL = "https://seven-desk.com";
+const PRIVACY_URL = "https://seven-mail-legal.vercel.app/privacy.html";
+const SUPPORT_URL = "https://seven-mail-legal.vercel.app/support.html";
 
 export function SettingsAbout({ runtime, onUpdateInfo }: {
   runtime?: RuntimeInfo;
@@ -79,6 +81,8 @@ export function SettingsAbout({ runtime, onUpdateInfo }: {
         <Icon name="refresh" size={16}/>{checking ? "Verificando…" : "Verificar atualizações"}
       </button>
       <button type="button" className="secondary" onClick={() => void openExternalLink(RELEASES_URL)}>Notas da versão</button>
+      <button type="button" className="secondary" onClick={() => void openExternalLink(PRIVACY_URL)}>Política de privacidade</button>
+      <button type="button" className="secondary" onClick={() => void openExternalLink(SUPPORT_URL)}>Suporte</button>
     </div>
     {status && <p className="settings-update-status" role="status">{status}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}

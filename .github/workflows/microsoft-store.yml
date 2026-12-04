@@ -1,0 +1,183 @@
+name: Microsoft Store MSIX
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/microsoft-store.yml'
+      - 'src-tauri/**'
+      - 'src/**'
+      - 'package*.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/microsoft-store.yml'
+      - 'src-tauri/**'
+      - 'src/**'
+      - 'package*.json'
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: 'Package/Identity/Name (Partner Center)'
+        required: true
+        type: string
+      publisher:
+        description: 'Package/Identity/Publisher (Partner Center)'
+        required: true
+        type: string
+      publisher_display_name:
+        description: 'Publisher display name (Partner Center)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  msix:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: '-D warnings'
+      SEVEN_MAIL_STORE_BUILD: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install locked dependencies without warnings
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --strict-peer-deps --strict-allow-scripts 2>&1 | tee npm-install.log
+          if grep -Ei 'npm warn|DeprecationWarning|\[DEP[0-9]+\]' npm-install.log; then
+            echo "Dependency installation emitted warnings."
+            exit 1
+          fi
+          npm ls --all >/dev/null
+          npm audit --audit-level=low
+
+      - name: Generate native icons
+        run: npm run icons
+
+      - name: Validate frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test
+          npm run build 2>&1 | tee frontend-build.log
+          if grep -Ei '(^|[[:space:]])warning:|\[warn\]|DeprecationWarning|\(!\)' frontend-build.log; then
+            echo "Frontend build emitted warnings."
+            exit 1
+          fi
+
+      - name: Prepare Windows native dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Install-WithRetry([string] $Package) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              choco install $Package -y --no-progress
+              if ($LASTEXITCODE -eq 0) { return }
+              if ($attempt -lt 3) {
+                Write-Host "Retrying $Package after package source failure ($attempt/3)."
+                Start-Sleep -Seconds (10 * $attempt)
+              }
+            }
+            throw "Unable to install $Package after three attempts."
+          }
+          $perl = 'C:\Strawberry\perl\bin\perl.exe'
+          if (-not (Test-Path -LiteralPath $perl -PathType Leaf)) {
+            Install-WithRetry 'strawberryperl'
+          }
+          if (-not (Test-Path -LiteralPath $perl -PathType Leaf)) {
+            throw 'Native Strawberry Perl executable missing.'
+          }
+          & $perl -MLocale::Maketext::Simple -MIPC::Cmd -e 'print "Native Perl ready\n"'
+          if ($LASTEXITCODE -ne 0) { throw 'Native Perl prerequisites missing.' }
+
+          # Prefer tools already available on the runner; avoid unnecessary feed requests.
+          $env:PATH = "$env:PATH;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $nasm = Get-Command nasm.exe -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $nasm) {
+            Install-WithRetry 'nasm'
+            $env:PATH = "$env:PATH;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+            $nasm = Get-Command nasm.exe -CommandType Application -ErrorAction SilentlyContinue
+          }
+          if (-not $nasm) { throw 'NASM executable missing after installation.' }
+          & $nasm.Source -v
+          if ($LASTEXITCODE -ne 0) { throw 'NASM version check failed.' }
+          @('C:\Strawberry\perl\bin', 'C:\Strawberry\c\bin', (Split-Path -Parent $nasm.Source)) |
+            Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Prepare locked OpenSSL for MSVC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "C:\Strawberry\perl\bin;C:\Strawberry\c\bin;$env:PATH"
+          ./src-tauri/scripts/prepare-msvc-openssl.ps1
+          "CARGO_HOME=$env:CARGO_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Validate Rust
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          cargo check --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Validate optional Google OAuth desktop release configuration
+        shell: bash
+        env:
+          SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID: ${{ vars.SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID }}
+          SEVEN_MAIL_GEMINI_GOOGLE_PROJECT: ${{ vars.SEVEN_MAIL_GEMINI_GOOGLE_PROJECT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID" && -z "$SEVEN_MAIL_GEMINI_GOOGLE_PROJECT" ]]; then
+            echo "::notice::Using registered Seven Mail public desktop client and project defaults."
+            exit 0
+          fi
+          [[ "$SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID" =~ ^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$ ]] && [[ ${#SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID} -le 256 ]] || { echo "::error::Invalid OAuth desktop client ID."; exit 1; }
+          [[ "$SEVEN_MAIL_GEMINI_GOOGLE_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || { echo "::error::Invalid Google Cloud project ID."; exit 1; }
+
+
+      - name: Build Store executable without external installer
+        shell: pwsh
+        env:
+          SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID: ${{ vars.SEVEN_MAIL_GEMINI_GOOGLE_CLIENT_ID }}
+          SEVEN_MAIL_GEMINI_GOOGLE_PROJECT: ${{ vars.SEVEN_MAIL_GEMINI_GOOGLE_PROJECT }}
+          SEVEN_MAIL_ONEDRIVE_CLIENT_ID: ${{ vars.SEVEN_MAIL_ONEDRIVE_CLIENT_ID }}
+        run: |
+          npm run tauri -- build --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Generate and verify MSIX
+        shell: pwsh
+        env:
+          STORE_IDENTITY: ${{ inputs.identity_name || vars.SEVEN_MAIL_STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ inputs.publisher || vars.SEVEN_MAIL_STORE_PUBLISHER }}
+          STORE_DISPLAY: ${{ inputs.publisher_display_name || vars.SEVEN_MAIL_STORE_PUBLISHER_DISPLAY_NAME }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:REF_NAME -ne 'refs/heads/main') { throw 'Submit only reviewed main builds.' }
+          $ready = $env:EVENT_NAME -ne 'pull_request' -and $env:STORE_IDENTITY -and $env:STORE_PUBLISHER -and $env:STORE_DISPLAY
+          if ($ready) {
+            ./src-tauri/scripts/build-store-msix.ps1 -IdentityName $env:STORE_IDENTITY -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_DISPLAY
+          } elseif ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            throw 'Partner Center identity is required.'
+          } else {
+            ./src-tauri/scripts/build-store-msix.ps1 -IdentityName 'SevenMail.CI' -Publisher 'CN=SevenMail.CI' -PublisherDisplayName 'Seven Mail QA' -TestOnly
+          }
+      - name: Upload MSIX and SHA-256
+        uses: actions/upload-artifact@v6
+        with:
+          name: seven-mail-msix-${{ github.run_id }}
+          path: |
+            dist-store/*.msix
+            dist-store/*.sha256
+          if-no-files-found: error
+          retention-days: 30
