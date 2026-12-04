@@ -299,7 +299,64 @@ pub fn search_cached_message_ids(
     Ok(matches)
 }
 
+// Durable identity-only tombstones live outside the evictable cache.
+fn message_tombstone_path(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<PathBuf, String> {
+    safe_component(account_id)?;
+    safe_component(message_id)?;
+    Ok(paths.root.join("state").join("message-tombstones").join(account_id).join(format!("{message_id}.json")))
+}
+
+pub fn message_is_tombstoned(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<bool, String> {
+    message_tombstone_path(paths, account_id, message_id)?.try_exists().map_err(io_error)
+}
+
+pub fn list_message_tombstones(paths: &AppPaths, account_id: &str) -> Result<Vec<String>, String> {
+    safe_component(account_id)?;
+    let dir = paths.root.join("state").join("message-tombstones").join(account_id);
+    if !dir.try_exists().map_err(io_error)? { return Ok(Vec::new()); }
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(dir).map_err(io_error)? {
+        let path = entry.map_err(io_error)?.path();
+        if path.extension().and_then(|v| v.to_str()) != Some("json") { continue; }
+        let id = path.file_stem().and_then(|v| v.to_str()).ok_or("Identificador de exclusão inválido.")?;
+        safe_component(id)?;
+        ids.push(id.to_owned());
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+pub fn tombstone_message(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<(), String> {
+    let marker = message_tombstone_path(paths, account_id, message_id)?;
+    if !marker.try_exists().map_err(io_error)? {
+        write_json(&marker, &serde_json::json!({"deleted": true}))?;
+    }
+    for path in [
+        paths.message_cache.join(account_id).join(format!("{message_id}.json")),
+        search_index_path(paths, account_id, message_id)?,
+        raw_message_path(paths, account_id, message_id)?,
+    ] {
+        match fs::remove_file(path) {
+            Ok(()) => {},
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+    Ok(())
+}
+
+pub fn load_message_for_permanent_delete(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<MailMessage, String> {
+    safe_component(account_id)?;
+    safe_component(message_id)?;
+    let message: MailMessage = read_json(&paths.message_cache.join(account_id).join(format!("{message_id}.json")))?;
+    if message.account_id != account_id || message.id != message_id || !matches!(message.folder.as_str(), "Spam" | "Lixeira") {
+        return Err("Exclusão definitiva permitida somente para mensagens em Spam ou Lixeira.".into());
+    }
+    Ok(message)
+}
+
 pub fn cache_message(paths: &AppPaths, message: &MailMessage) -> Result<(), String> {
+    if message_is_tombstoned(paths, &message.account_id, &message.id)? { return Ok(()); }
     safe_component(&message.account_id)?;
     safe_component(&message.id)?;
     let path = paths
@@ -321,6 +378,7 @@ fn raw_message_path(paths: &AppPaths, account_id: &str, message_id: &str) -> Res
 }
 
 pub fn cache_raw_message(paths: &AppPaths, account_id: &str, message_id: &str, raw: &[u8]) -> Result<(), String> {
+    if message_is_tombstoned(paths, account_id, message_id)? { return Ok(()); }
     let path = raw_message_path(paths, account_id, message_id)?;
     let parent = path.parent().ok_or_else(|| "Caminho de mensagem inválido.".to_string())?;
     fs::create_dir_all(parent).map_err(io_error)?;
@@ -407,8 +465,14 @@ pub fn list_cached_messages(paths: &AppPaths, account_id: Option<&str>) -> Resul
         None => collect_messages(&paths.message_cache, &mut messages)?,
     }
 
-    messages.sort_by(|a, b| b.received_at.cmp(&a.received_at));
-    Ok(messages)
+    let mut visible = Vec::with_capacity(messages.len());
+    for message in messages {
+        if !message_is_tombstoned(paths, &message.account_id, &message.id)? {
+            visible.push(message);
+        }
+    }
+    visible.sort_by(|a, b| b.received_at.cmp(&a.received_at));
+    Ok(visible)
 }
 
 /// Detach unverified or stale remote identities before accepting a new
@@ -475,6 +539,8 @@ pub fn update_cached_remote_flags(
     paths: &AppPaths,
     account_id: &str,
     remote_folder: &str,
+    folder_label: &str,
+    pending_moves: &std::collections::HashSet<String>,
     uid_validity: u32,
     uid: u32,
     is_read: bool,
@@ -501,9 +567,11 @@ pub fn update_cached_remote_flags(
         message.remote_id.as_deref() != Some(uid.to_string().as_str()) {
         return Err("Identidade da mensagem IMAP diverge do arquivo.".into());
     }
-    if message.is_read == is_read && message.is_flagged == is_flagged {
+    let restore_label = !pending_moves.contains(&id) && message.folder != folder_label;
+    if message.is_read == is_read && message.is_flagged == is_flagged && !restore_label {
         return Ok(true);
     }
+    if restore_label { message.folder = folder_label.to_owned(); }
     message.is_read = is_read;
     message.is_flagged = is_flagged;
     cache_message(paths, &message)?;
@@ -532,18 +600,7 @@ pub fn reconcile_remote_uids(
         if !remote_uid_missing(remote_uids, uid) {
             continue;
         }
-        let path = paths.message_cache.join(account_id).join(format!("{}.json", message.id));
-        if path.exists() {
-            fs::remove_file(&path).map_err(io_error)?;
-        }
-        let index = search_index_path(paths, account_id, &message.id)?;
-        if index.exists() {
-            fs::remove_file(index).map_err(io_error)?;
-        }
-        let raw = raw_message_path(paths, account_id, &message.id)?;
-        if raw.exists() {
-            fs::remove_file(raw).map_err(io_error)?;
-        }
+        tombstone_message(paths, account_id, &message.id)?;
         removed += 1;
     }
     Ok(removed)
@@ -586,6 +643,21 @@ fn list_operations(dir: &Path) -> Result<Vec<QueueOperation>, String> {
 
     operations.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok(operations)
+}
+
+pub fn pending_move_message_ids(paths: &AppPaths, account_id: &str) -> Result<std::collections::HashSet<String>, String> {
+    let _guard = queue_guard()?;
+    let mut ids = std::collections::HashSet::new();
+    for dir in [&paths.pending, &paths.processing] {
+        for op in list_operations(dir)? {
+            if op.account_id == account_id && op.kind == "move" {
+                if let Some(id) = op.payload.get("messageId").and_then(|v| v.as_str()) {
+                    ids.insert(id.to_owned());
+                }
+            }
+        }
+    }
+    Ok(ids)
 }
 
 pub fn list_queue(paths: &AppPaths) -> Result<Vec<QueueOperation>, String> {
@@ -948,6 +1020,16 @@ pub fn retry_later(paths: &AppPaths, operation_id: &str) -> Result<(), String> {
 }
 
 
+fn local_restore_path(paths: &AppPaths, account_id: &str, message_id: &str) -> Result<PathBuf, String> {
+    safe_component(account_id)?;
+    safe_component(message_id)?;
+    Ok(paths.root.join("state").join("local-restore").join(account_id).join(format!("{message_id}.json")))
+}
+
+fn local_restore_label(value: &str) -> bool {
+    matches!(value, "Caixa de entrada" | "Enviados" | "Rascunhos" | "Arquivados")
+}
+
 pub fn apply_message_action(
     paths: &AppPaths,
     account_id: &str,
@@ -967,6 +1049,30 @@ pub fn apply_message_action(
     }
 
     let mut message = read_json::<MailMessage>(&path)?;
+    if message.account_id != account_id || message.id != message_id || message_is_tombstoned(paths, account_id, message_id)? {
+        return Err("Identidade de mensagem inválida ou excluída.".into());
+    }
+    if matches!(action, "archive" | "delete" | "spam" | "inbox") && pending_move_message_ids(paths, account_id)?.contains(message_id) {
+        return Err("Aguarde a confirmação da movimentação anterior.".into());
+    }
+
+    let local_only = message.remote_id.is_none() || message.remote_folder.as_deref() == Some("POP3");
+    let restore_path = local_restore_path(paths, account_id, message_id)?;
+    if action == "restore" {
+        if !local_only || !matches!(message.folder.as_str(), "Spam" | "Lixeira") {
+            return Err("Restauração automática disponível somente para mensagens locais em Spam ou Lixeira.".into());
+        }
+        let origin = if restore_path.try_exists().map_err(io_error)? {
+            read_json::<String>(&restore_path)?
+        } else { "Caixa de entrada".into() };
+        message.folder = if local_restore_label(&origin) { origin } else { "Caixa de entrada".into() };
+        write_json(&path, &message)?;
+        return Ok(message);
+    }
+    if local_only && matches!(action, "delete" | "spam") && local_restore_label(&message.folder) {
+        // Keep the original folder even if the user later moves Spam -> Trash.
+        write_json(&restore_path, &message.folder)?;
+    }
 
     match action {
         "read" => message.is_read = true,
@@ -982,9 +1088,8 @@ pub fn apply_message_action(
         _ => return Err("Ação de mensagem não suportada.".to_string()),
     }
 
-    write_json(&path, &message)?;
-
     if matches!(action, "pin" | "unpin") || message.remote_id.is_none() || message.remote_folder.as_deref() == Some("POP3") {
+        write_json(&path, &message)?;
         return Ok(message);
     }
 
@@ -1014,6 +1119,9 @@ pub fn apply_message_action(
         },
     )?;
 
+    // Persist the intent before presenting the local change. A queue write
+    // failure must not make the message appear moved on the client.
+    write_json(&path, &message)?;
     Ok(message)
 }
 
@@ -1103,6 +1211,12 @@ pub fn move_message_to_folder(
     }
 
     let mut message = read_json::<MailMessage>(&path)?;
+    if message.account_id != account_id || message.id != message_id || message_is_tombstoned(paths, account_id, message_id)? {
+        return Err("Identidade de mensagem inválida ou excluída.".into());
+    }
+    if pending_move_message_ids(paths, account_id)?.contains(message_id) {
+        return Err("Aguarde a confirmação da movimentação anterior.".into());
+    }
     let source_mailbox = message.remote_folder.clone().unwrap_or_else(|| "INBOX".to_string());
 
     if message.remote_id.is_none() || message.remote_folder.as_deref() == Some("POP3") {
@@ -1112,8 +1226,6 @@ pub fn move_message_to_folder(
     // The source folder remains authoritative until the server applies the move.
     // Updating the remote folder optimistically would bind its UID to a different mailbox.
     message.folder = target_label.trim().to_string();
-    write_json(&path, &message)?;
-
     queue_operation(
         paths,
         &QueueOperation {
@@ -1131,6 +1243,7 @@ pub fn move_message_to_folder(
         },
     )?;
 
+    write_json(&path, &message)?;
     Ok(message)
 }
 
@@ -1202,6 +1315,9 @@ pub fn prune_message_cache(paths: &AppPaths, retention_days: u32) -> Result<usiz
     let mut removed = 0usize;
 
     for message in messages {
+        // POP3 and imported messages can be the only local copy; retention
+        // must not erase their contents or cause a subsequent UIDL reimport.
+        if message.remote_folder.as_deref() == Some("POP3") || message.remote_id.is_none() { continue; }
         let Ok(received) = chrono::DateTime::parse_from_rfc3339(&message.received_at) else {
             continue;
         };

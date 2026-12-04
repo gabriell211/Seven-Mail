@@ -391,11 +391,80 @@ function cloudRowToMessage(row: CloudMessageRow): MailMessage {
   };
 }
 
+const tombstoneFlights = new Map<string, Promise<void>>();
+const confirmedTombstones = new Map<string, Set<string>>();
+
+/** Cloud tombstones mirror a confirmed deletion of a specific local identity.
+ * They never initiate deletion on an IMAP or POP3 server. */
+export async function syncCloudMessageTombstones(accountId: string): Promise<void> {
+  const client = neonClient;
+  if (!client) return;
+  const owner = await getAuthorizedCloudOwner();
+  if (!owner) return;
+  const key = JSON.stringify([owner,accountId]);
+  const inFlight = tombstoneFlights.get(key);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const checkOwner = async () => {
+      if (await getAuthorizedCloudOwner() !== owner) throw new Error("Sessão Nuvem Seven alterada.");
+    };
+    const known = confirmedTombstones.get(key) ?? new Set<string>();
+    confirmedTombstones.set(key, known);
+    const local = await bridge.listMessageTombstones(accountId);
+    for (const id of local) {
+      if (known.has(id)) continue;
+      await checkOwner();
+      const deleted = new Date().toISOString();
+      // Reserve a tombstoned row even when another device has not uploaded it.
+      const redacted = {owner_id:owner,account_id:accountId,id,folder:"Excluídos",subject:"",preview:"",sender:{},recipients:[],received_at:deleted,body_html:null,body_text:null,categories:[],deleted_at:deleted};
+      const insert = await client.from("desktop_mail_messages").upsert([redacted],{onConflict:"id",ignoreDuplicates:true,defaultToNull:false});
+      if (insert.error) throw new Error(errorMessage(insert.error));
+      await checkOwner();
+      const read = await client.from("desktop_mail_messages").select("id,updated_at,deleted_at").eq("owner_id",owner).eq("account_id",accountId).eq("id",id).limit(1);
+      if (read.error) throw new Error(errorMessage(read.error));
+      const row = ((read.data??[]) as unknown as Array<VersionedRow & {deleted_at:string|null}>)[0];
+      if (!row) throw new Error("Registro de exclusão não confirmado.");
+      if (!row.deleted_at) {
+        await checkOwner();
+        const update = await client.from("desktop_mail_messages").update({deleted_at:deleted,subject:"",preview:"",sender:{},recipients:[],body_html:null,body_text:null,categories:[]})
+          .eq("owner_id",owner).eq("account_id",accountId).eq("id",id).eq("updated_at",row.updated_at).is("deleted_at",null).select("id");
+        if (update.error) throw new Error(errorMessage(update.error));
+        if (((update.data??[]) as unknown as Array<{id:string}>)[0]?.id!==id) throw new Error("Conflito de versão na exclusão; será tentada novamente.");
+      }
+      await checkOwner();
+      known.add(id);
+      versions.delete(versionKey(owner,"desktop_mail_messages",id));
+    }
+    let cursor: string | undefined;
+    for (;;) {
+      await checkOwner();
+      let query = client.from("desktop_mail_messages").select("id").eq("owner_id",owner).eq("account_id",accountId).not("deleted_at","is",null);
+      if (cursor!==undefined) query=query.gt("id",cursor);
+      const result = await query.order("id",{ascending:true}).limit(200);
+      if (result.error) throw new Error(errorMessage(result.error));
+      const rows=(result.data??[]) as unknown as Array<{id:string}>;
+      if (!rows.length) break;
+      const ids=rows.map(row=>row.id);
+      if(ids.some(id=>typeof id!=="string"||!id)||ids.at(-1)===cursor)throw new Error("Página de exclusões inválida.");
+      await checkOwner();
+      const missing=ids.filter(id=>!known.has(id));
+      if(missing.length)await bridge.applyMessageTombstones(accountId,missing);
+      for(const id of ids){known.add(id);versions.delete(versionKey(owner,"desktop_mail_messages",id));}
+      cursor=ids.at(-1);
+    }
+  })();
+  tombstoneFlights.set(key,run);
+  try { await run; }
+  catch(error){reportCloudSyncError(error,"messages");throw error;}
+  finally{if(tombstoneFlights.get(key)===run)tombstoneFlights.delete(key);}
+}
+
 export async function pullCloudMessages(accountId: string, limit = 500, local: MailMessage[] = []): Promise<MailMessage[]> {
   if (!neonClient) return [];
   const owner = await getAuthorizedCloudOwner();
   if (!owner) return [];
 
+  await syncCloudMessageTombstones(accountId);
   const result = await neonClient
     .from("desktop_mail_messages")
     .select("id, account_id, remote_id, remote_folder, folder, subject, preview, sender, recipients, received_at, is_read, is_flagged, is_pinned, has_attachments, body_html, body_text, categories, updated_at")

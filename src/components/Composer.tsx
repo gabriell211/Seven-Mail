@@ -45,6 +45,7 @@ export interface ComposeDraft {
   smimeEncrypt?: boolean;
   disallowReactions?: boolean;
   attachments: QueuedAttachment[];
+  sourceDraftId?: string;
 }
 
 function sanitizeOutgoingHtml(raw: string): string {
@@ -190,8 +191,8 @@ export function Composer({
       attachments: [],
     };
   });
-  const [showCc, setShowCc] = useState(false);
-  const [showBcc, setShowBcc] = useState(false);
+  const [showCc, setShowCc] = useState(Boolean(initialDraft?.cc));
+  const [showBcc, setShowBcc] = useState(Boolean(initialDraft?.bcc));
   const [showSchedule, setShowSchedule] = useState(false);
   const [showMerge,setShowMerge]=useState(false);
   const [mergeHeaders,setMergeHeaders]=useState<string[]>([]);
@@ -211,6 +212,9 @@ export function Composer({
   const [uploadProgress,setUploadProgress]=useState<{done:number;total:number;name:string}|null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const finishedRef = useRef(false);
+  const closingRef=useRef(false);
+  const lastDraftVersion=useRef(0);
+  const draftWrites=useRef<Promise<unknown>>(Promise.resolve());
   const recognitionRef=useRef<SpeechRecognitionLike|null>(null);
   const cancelUploadRef=useRef(false);
 
@@ -350,19 +354,39 @@ export function Composer({
     return ()=>recognitionRef.current?.stop();
   },[]);
 
+  function persistDraft(snapshot:ComposeDraft):Promise<WorkspaceDocument<ComposeDraft>> {
+    lastDraftVersion.current=Math.max(Date.now(),lastDraftVersion.current+1);
+    const document:WorkspaceDocument<ComposeDraft>={
+      id:snapshot.id,kind:"draft",updatedAt:new Date(lastDraftVersion.current).toISOString(),payload:snapshot,
+    };
+    const write=draftWrites.current.catch(()=>undefined).then(()=>bridge.upsertWorkspace(document));
+    draftWrites.current=write;
+    return write;
+  }
+
   useEffect(() => {
-    if (finishedRef.current) return;
-    const timer = window.setTimeout(() => {
-      const document: WorkspaceDocument<ComposeDraft> = {
-        id: draft.id,
-        kind: "draft",
-        updatedAt: new Date().toISOString(),
-        payload: draft,
-      };
-      void bridge.upsertWorkspace(document).catch(() => undefined);
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [draft]);
+    if(finishedRef.current||closingRef.current)return;
+    const timer=window.setTimeout(()=>{
+      if(finishedRef.current||closingRef.current)return;
+      void persistDraft(draft).catch(reason=>{if(!finishedRef.current&&!closingRef.current)setError(reason instanceof Error?reason.message:String(reason));});
+    },450);
+    return()=>window.clearTimeout(timer);
+  },[draft]);
+
+  async function saveAndClose() {
+    if(busy||mergeBusy||closingRef.current||finishedRef.current)return;
+    closingRef.current=true;
+    setBusy(true);
+    try{
+      await persistDraft(draft);
+      finishedRef.current=true;
+      onClose();
+    }catch(reason){
+      closingRef.current=false;
+      setError(reason instanceof Error?reason.message:String(reason));
+      setBusy(false);
+    }
+  }
 
   function syncEditor() {
     const editor = editorRef.current;
@@ -666,11 +690,20 @@ export function Composer({
   }
 
   async function discard() {
-    if (!window.confirm("Descartar este rascunho?")) return;
-    finishedRef.current = true;
-    await bridge.deleteWorkspace("draft", draft.id).catch(() => undefined);
-    await bridge.cancelOperation(draft.id).catch(() => false);
-    onClose();
+    if(busy||mergeBusy||closingRef.current||finishedRef.current||!window.confirm("Descartar este rascunho?"))return;
+    closingRef.current=true;
+    setBusy(true);
+    try{
+      await draftWrites.current.catch(()=>undefined);
+      await bridge.deleteWorkspace("draft",draft.id);
+      finishedRef.current=true;
+      await bridge.cancelOperation(draft.id).catch(()=>false);
+      onClose();
+    }catch(reason){
+      closingRef.current=false;
+      setError(reason instanceof Error?reason.message:String(reason));
+      setBusy(false);
+    }
   }
 
   async function queueSend() {
@@ -750,6 +783,7 @@ export function Composer({
       });
 
       finishedRef.current = true;
+      await draftWrites.current.catch(()=>undefined);
       await bridge.deleteWorkspace("draft", draft.id).catch(() => undefined);
 
       const isExplicitlyScheduled =
@@ -772,7 +806,7 @@ export function Composer({
   }
 
   return (
-    <div className="modal-backdrop composer-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop composer-backdrop" onMouseDown={()=>void saveAndClose()}>
       <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" aria-labelledby="composer-title" onMouseDown={(event) => event.stopPropagation()}>
         {draggingFiles&&<div className="composer-drop-overlay"><Icon name="paperclip" size={28}/><b>Solte para anexar</b></div>}
         <header className="modal-header compact-header">
@@ -782,7 +816,7 @@ export function Composer({
           </div>
           <div className="composer-header-actions">
             <span className="draft-state"><i /> Rascunho salvo localmente</span>
-            <button className="icon-button" onClick={onClose} aria-label="Fechar"><Icon name="x" /></button>
+            <button className="icon-button" onClick={()=>void saveAndClose()} disabled={busy} aria-label="Salvar e fechar"><Icon name="x" /></button>
           </div>
         </header>
 
@@ -979,7 +1013,7 @@ export function Composer({
           </div>
           <div className="composer-actions" role="group" aria-label="Ações da mensagem">
             <button className="danger-ghost" onClick={() => void discard()}>Descartar</button>
-            <button className="secondary" onClick={onClose}>Fechar</button>
+            <button className="secondary" disabled={busy} onClick={()=>void saveAndClose()}>Salvar e fechar</button>
             <button className="primary" disabled={!account || !draft.to.trim() || busy} onClick={() => void queueSend()}>
               <Icon name="send" size={15} /> {busy ? "Preparando..." : draft.sendAt ? "Agendar" : "Enviar"}
             </button>

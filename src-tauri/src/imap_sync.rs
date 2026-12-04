@@ -362,10 +362,13 @@ fn folder_identity(path: &str, attributes: &[NameAttribute<'_>]) -> (String, Str
     if matches!(leaf.as_str(), "junk" | "spam" | "lixo eletrônico" | "lixo eletronico") {
         return ("Spam".into(), "spam".into());
     }
-    if matches!(leaf.as_str(), "trash" | "deleted items" | "lixeira") {
+    if matches!(leaf.as_str(), "trash" | "deleted items" | "deleted messages" | "deleted" | "bin" | "lixeira" | "itens excluídos" | "itens excluidos") {
         return ("Lixeira".into(), "trash".into());
     }
 
+    if matches!(leaf.as_str(), "archive" | "archives" | "all mail" | "arquivados" | "arquivo") {
+        return ("Arquivados".into(), "archive".into());
+    }
     (path.to_owned(), "custom".into())
 }
 
@@ -610,10 +613,13 @@ pub fn sync_folder(
             return Ok(0);
         }
 
-        let remote_uids = bounded(account, "UID SEARCH", async {
+        let mut remote_uids = bounded(account, "UID SEARCH", async {
             session.uid_search("ALL").await
                 .map_err(|error| format!("Falha ao consultar UIDs de {remote_folder}: {error}"))
         }).await?;
+        // Exclude identities already durably deleted, without starving later batches.
+        let tombstones: std::collections::HashSet<_> = storage::list_message_tombstones(paths, &account.id)?.into_iter().collect();
+        remote_uids.retain(|uid| !tombstones.contains(&remote_message_id(&account.id, remote_folder, uid_validity, *uid)));
         let cached_uids = storage::cached_remote_uids(paths, &account.id, remote_folder)?;
         // The persisted cache is the set of completed UIDs, not a high-water
         // mark. Missing older UIDs must remain eligible after every batch.
@@ -642,6 +648,7 @@ pub fn sync_folder(
             }
         }
 
+        let pending_moves = storage::pending_move_message_ids(paths, &account.id)?;
         // Refresh every cached UID in bounded requests, including old mail.
         let existing = cached_uids
             .into_iter()
@@ -665,6 +672,8 @@ pub fn sync_folder(
                     paths,
                     &account.id,
                     remote_folder,
+                    folder_label,
+                    &pending_moves,
                     uid_validity,
                     uid,
                     is_read,
@@ -704,24 +713,29 @@ async fn special_folders(
         .map_err(|error| format!("Falha ao receber pastas IMAP: {error}"))?;
 
     let mut folders = SpecialFolders::default();
+    let mut inferred = SpecialFolders::default();
     for name in names {
         let attributes = name.attributes();
-        if folders.archive.is_none()
-            && attributes.iter().any(|value| matches!(value, NameAttribute::Archive | NameAttribute::All))
-        {
-            folders.archive = Some(name.name().to_owned());
+        if attributes.iter().any(|value| matches!(value, NameAttribute::NoSelect)) {
+            continue;
         }
-        if folders.trash.is_none()
-            && attributes.iter().any(|value| matches!(value, NameAttribute::Trash))
-        {
-            folders.trash = Some(name.name().to_owned());
-        }
-        if folders.junk.is_none()
-            && attributes.iter().any(|value| matches!(value, NameAttribute::Junk))
-        {
-            folders.junk = Some(name.name().to_owned());
+        let path = name.name();
+        let (_, role) = folder_identity(path, attributes);
+        let (preferred, fallback, explicit) = match role.as_str() {
+            "archive" => (&mut folders.archive, &mut inferred.archive, attributes.iter().any(|v| matches!(v, NameAttribute::Archive | NameAttribute::All))),
+            "trash" => (&mut folders.trash, &mut inferred.trash, attributes.iter().any(|v| matches!(v, NameAttribute::Trash))),
+            "spam" => (&mut folders.junk, &mut inferred.junk, attributes.iter().any(|v| matches!(v, NameAttribute::Junk))),
+            _ => continue,
+        };
+        if explicit {
+            if preferred.is_none() { *preferred = Some(path.to_owned()); }
+        } else if fallback.is_none() {
+            *fallback = Some(path.to_owned());
         }
     }
+    folders.archive = folders.archive.or(inferred.archive);
+    folders.trash = folders.trash.or(inferred.trash);
+    folders.junk = folders.junk.or(inferred.junk);
 
     Ok(folders)
 }
@@ -798,23 +812,168 @@ async fn apply_remote_action(
                     .and_then(|value| value.as_str())
                     .unwrap_or("archive");
                 match target {
-                    "archive" => folders.archive.as_deref().unwrap_or("Archive"),
-                    "trash" => folders.trash.as_deref().unwrap_or("Trash"),
-                    "spam" => folders.junk.as_deref().unwrap_or("Junk"),
+                    "archive" => folders.archive.as_deref().ok_or_else(|| "O servidor não informou uma pasta de Arquivo válida.".to_string())?,
+                    "trash" => folders.trash.as_deref().ok_or_else(|| "O servidor não informou uma pasta de Lixeira válida.".to_string())?,
+                    "spam" => folders.junk.as_deref().ok_or_else(|| "O servidor não informou uma pasta de Spam válida.".to_string())?,
                     "inbox" => "INBOX",
                     _ => return Err("Destino IMAP não suportado.".to_string()),
                 }
             };
 
-            session
-                .uid_mv(remote_id, mailbox)
-                .await
-                .map_err(|error| format!("Falha ao mover mensagem: {error}"))?;
+            let source = operation.payload.get("mailbox").and_then(|value| value.as_str()).unwrap_or("INBOX");
+            if source == mailbox || (source.eq_ignore_ascii_case("INBOX") && mailbox.eq_ignore_ascii_case("INBOX")) {
+                return Ok(());
+            }
+            let capabilities = session.capabilities().await
+                .map_err(|error| format!("Falha ao consultar recursos IMAP: {error}"))?;
+            if capabilities.has_str("MOVE") || capabilities.has_str("IMAP4rev2") {
+                session.uid_mv(remote_id, mailbox).await
+                    .map_err(|error| format!("Falha ao mover mensagem: {error}"))?;
+            } else if capabilities.has_str("UIDPLUS") {
+                // Copy before deleting, and only expunge the UID we copied.
+                // Never use a mailbox-wide EXPUNGE: other clients may have
+                // already marked unrelated messages as deleted.
+                session.uid_copy(remote_id, mailbox).await
+                    .map_err(|error| format!("Falha ao copiar mensagem para o destino: {error}"))?;
+                let flags = session.uid_store(remote_id, "+FLAGS.SILENT (\\Deleted)").await
+                    .map_err(|error| format!("Cópia criada; falha ao marcar origem: {error}"))?;
+                let _: Vec<_> = flags.try_collect().await
+                    .map_err(|error| format!("Falha ao confirmar origem: {error}"))?;
+                let deleted = session.uid_expunge(remote_id).await
+                    .map_err(|error| format!("Cópia criada; falha ao remover origem: {error}"))?;
+                let _: Vec<_> = deleted.try_collect().await
+                    .map_err(|error| format!("Falha ao confirmar movimentação: {error}"))?;
+            } else {
+                return Err("Servidor sem MOVE ou UIDPLUS; movimentação segura indisponível.".into());
+            }
         }
         _ => return Err("Operação IMAP não suportada.".to_string()),
     }
 
     Ok(())
+}
+
+/// Permanent deletion is intentionally online and UID-specific. A stale
+/// local move into Trash is not sufficient authorization to delete INBOX.
+pub fn permanently_delete(paths: &AppPaths, account: &AccountProfile, message: &MailMessage) -> Result<(), String> {
+    let _guard = AccountOperationGuard::acquire(&account.id)?;
+    let source = message.remote_folder.as_deref().ok_or("Pasta remota não confirmada.")?;
+    let uid = message.remote_id.as_deref().and_then(|v| v.parse::<u32>().ok()).filter(|v| *v != 0)
+        .ok_or("UID remoto não confirmado.")?;
+    async_std::task::block_on(async {
+        let mut session = login(account).await?;
+        let folders = bounded(account, "LIST delete folders", special_folders(&mut session)).await?;
+        if folders.trash.as_deref() != Some(source) && folders.junk.as_deref() != Some(source) {
+            return Err("A mensagem ainda não está na Lixeira ou Spam do servidor. Sincronize primeiro.".into());
+        }
+        let mailbox = bounded(account, "SELECT delete", async {
+            session.select(source).await.map_err(|e| e.to_string())
+        }).await?;
+        let validity = validated_uid_validity(mailbox.uid_validity)?;
+        if message.id != remote_message_id(&account.id, source, validity, uid) {
+            return Err("Identidade IMAP mudou; sincronize novamente.".into());
+        }
+        let capabilities = session.capabilities().await.map_err(|e| e.to_string())?;
+        if !capabilities.has_str("UIDPLUS") && !capabilities.has_str("IMAP4rev2") {
+            return Err("O servidor não oferece exclusão definitiva segura por UID.".into());
+        }
+        let uid_set = uid.to_string();
+        let exists = session.uid_search(format!("UID {uid}")).await.map_err(|e| e.to_string())?;
+        if exists.contains(&uid) {
+            let flags = session.uid_store(&uid_set, "+FLAGS.SILENT (\\Deleted)").await.map_err(|e| e.to_string())?;
+            let _: Vec<_> = flags.try_collect().await.map_err(|e| e.to_string())?;
+            let expunged = session.uid_expunge(&uid_set).await.map_err(|e| e.to_string())?;
+            let _: Vec<_> = expunged.try_collect().await.map_err(|e| e.to_string())?;
+            let remaining = session.uid_search(format!("UID {uid}")).await.map_err(|e| e.to_string())?;
+            if remaining.contains(&uid) { return Err("O servidor não confirmou a exclusão.".into()); }
+        }
+        storage::tombstone_message(paths, &account.id, &message.id)?;
+        let _ = session.logout().await;
+        Ok(())
+    })
+}
+
+/// The UI must confirm the exact server snapshot, including uncached UIDs.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDeletionPlan {
+    pub account_id: String,
+    pub mailbox: String,
+    pub uid_validity: u32,
+    pub uids: Vec<u32>,
+}
+
+async fn validate_delete_mailbox(session: &mut async_imap::Session<ImapStream>, account: &AccountProfile, mailbox: &str) -> Result<u32, String> {
+    let folders = bounded(account, "LIST delete folders", special_folders(session)).await?;
+    if folders.trash.as_deref() != Some(mailbox) && folders.junk.as_deref() != Some(mailbox) {
+        return Err("Somente Lixeira ou Spam confirmados pelo servidor podem ser esvaziados.".into());
+    }
+    let selected = bounded(account, "SELECT delete folder", async {
+        session.select(mailbox).await.map_err(|e| e.to_string())
+    }).await?;
+    let validity = validated_uid_validity(selected.uid_validity)?;
+    let capabilities = session.capabilities().await.map_err(|e| e.to_string())?;
+    if !capabilities.has_str("UIDPLUS") && !capabilities.has_str("IMAP4rev2") {
+        return Err("Servidor não oferece exclusão segura por UID.".into());
+    }
+    Ok(validity)
+}
+
+pub fn prepare_folder_deletion(account: &AccountProfile, mailbox: &str) -> Result<RemoteDeletionPlan, String> {
+    let _guard = AccountOperationGuard::acquire(&account.id)?;
+    async_std::task::block_on(async {
+        let mut session = login(account).await?;
+        let uid_validity = validate_delete_mailbox(&mut session, account, mailbox).await?;
+        let mut uids: Vec<_> = bounded(account, "UID SEARCH deletion preview", async {
+            session.uid_search("ALL").await.map_err(|e| e.to_string())
+        }).await?.into_iter().collect();
+        uids.sort_unstable();
+        if uids.len() > 100_000 || uids.contains(&0) {
+            return Err("Pasta muito grande ou identidade inválida; exclua em lotes menores.".into());
+        }
+        let _ = session.logout().await;
+        Ok(RemoteDeletionPlan { account_id: account.id.clone(), mailbox: mailbox.to_owned(), uid_validity, uids })
+    })
+}
+
+pub fn execute_folder_deletion(paths: &AppPaths, account: &AccountProfile, plan: &RemoteDeletionPlan) -> Result<usize, String> {
+    if plan.account_id != account.id || plan.uid_validity == 0 || plan.uids.len() > 100_000 ||
+        plan.uids.contains(&0) || plan.uids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("Plano de exclusão inválido.".into());
+    }
+    let _guard = AccountOperationGuard::acquire(&account.id)?;
+    async_std::task::block_on(async {
+        let mut session = login(account).await?;
+        let validity = validate_delete_mailbox(&mut session, account, &plan.mailbox).await?;
+        if validity != plan.uid_validity {
+            return Err("A identidade da pasta mudou; confirme novamente.".into());
+        }
+        let mut confirmed = 0usize;
+        // Do not search ALL again to select deletion targets. New arrivals
+        // after the user's confirmation must remain untouched.
+        for batch in plan.uids.chunks(100) {
+            let uid_set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let remaining = bounded(account, "UID EXPUNGE confirmed batch", async {
+                let flags = session.uid_store(&uid_set, "+FLAGS.SILENT (\\Deleted)").await.map_err(|e| e.to_string())?;
+                let _: Vec<_> = flags.try_collect().await.map_err(|e| e.to_string())?;
+                let expunged = session.uid_expunge(&uid_set).await.map_err(|e| e.to_string())?;
+                let _: Vec<_> = expunged.try_collect().await.map_err(|e| e.to_string())?;
+                session.uid_search(format!("UID {uid_set}")).await.map_err(|e| e.to_string())
+            }).await.map_err(|e| format!("{confirmed} exclusões confirmadas; falha no lote seguinte: {e}"))?;
+            for uid in batch {
+                if !remaining.contains(uid) {
+                    let id = remote_message_id(&account.id, &plan.mailbox, validity, *uid);
+                    storage::tombstone_message(paths, &account.id, &id)?;
+                    confirmed += 1;
+                }
+            }
+            if batch.iter().any(|uid| remaining.contains(uid)) {
+                return Err(format!("{confirmed} exclusões confirmadas; o servidor manteve parte do lote."));
+            }
+        }
+        let _ = session.logout().await;
+        Ok(confirmed)
+    })
 }
 
 fn validate_folder_name(value: &str) -> Result<String, String> {
@@ -1039,5 +1198,21 @@ mod generation_tests {
         operation.payload["remoteId"] = serde_json::json!("1");
         operation.payload.as_object_mut().unwrap().remove("messageId");
         assert!(!action_matches_generation(&operation, "INBOX", 11));
+    }
+}
+
+#[cfg(test)]
+mod special_folder_tests {
+    use super::folder_identity;
+    use async_imap::types::NameAttribute;
+
+    #[test]
+    fn recognizes_localized_and_nested_special_folders() {
+        for (path, role) in [("INBOX.Lixeira", "trash"), ("Deleted Messages", "trash"), ("INBOX/Spam", "spam"), ("INBOX.Arquivo", "archive"), ("Sent Items", "sent"), ("Rascunhos", "drafts")] {
+            assert_eq!(folder_identity(path, &[]).1, role);
+        }
+        assert_eq!(folder_identity("Custom", &[NameAttribute::Junk]).1, "spam");
+        assert_eq!(folder_identity("Custom", &[NameAttribute::Trash]).1, "trash");
+        assert_eq!(folder_identity("Custom", &[]).1, "custom");
     }
 }

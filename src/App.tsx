@@ -24,6 +24,7 @@ import { ComposerAssetsPanel } from "./components/ComposerAssetsPanel";
 import { ProfilesPanel } from "./components/ProfilesPanel";
 import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { SafeMessageBody } from "./components/SafeMessageBody";
+import { sanitizeImportedDraftHtml } from "./lib/mail-html-policy";
 import { ReceivedAttachments } from "./components/ReceivedAttachments";
 import { ReadingAssist } from "./components/ReadingAssist";
 import { VirtualList } from "./components/VirtualList";
@@ -46,7 +47,7 @@ import { Composer, type ComposeDraft, type QueuedSendInfo } from "./components/C
 import { notifyCalendarReminder, notifyNewMessages, notifyTaskReminder } from "./lib/notifications";
 import { parseMailToastLink } from "./lib/mail-toast";
 import { freshNotificationMessages, recentNotificationMessages } from "./lib/notification-policy";
-import { pullCloudAccounts, pullCloudMessages, pushCloudAccount, pushCloudAccounts, pushCloudDocument, pushCloudMessage, pushCloudMessages } from "./lib/neon";
+import { pullCloudAccounts, pullCloudMessages, pushCloudAccount, pushCloudAccounts, pushCloudDocument, pushCloudMessage, pushCloudMessages, syncCloudMessageTombstones } from "./lib/neon";
 import { syncWorkspaceCollection } from "./lib/workspace-sync";
 import { matchesMailQuery, quickFilterFolder, type InboxTab, type MailQuickFilter } from "./lib/mail-search";
 import { pendingRulesForMessage } from "./lib/rules";
@@ -159,6 +160,8 @@ const FALLBACK_FOLDERS: MailFolder[] = [
   {name:"Spam",path:"Junk",role:"spam"},
   {name:"Lixeira",path:"Trash",role:"trash"}
 ];
+
+const POP3_FOLDERS = FALLBACK_FOLDERS.map(folder=>folder.role==="inbox"?folder:{...folder,path:`local:${folder.path}`});
 
 function folderIcon(role: MailFolder["role"]): IconName {
   switch (role) {
@@ -487,7 +490,7 @@ function EmptyInbox({onAdd}:{onAdd:()=>void}) {
   </div>;
 }
 
-function MailView({transferDetails,onSelectedMessage,accounts,messages,unfilteredMessages,activeAccount,folders,folder,localDrafts,categories,savedSearches,onOpenDraft,onComposeFromMessage,onForwardAsAttachment,onComposeWithAttachments,onResendMessage,onRedirectMessage,onRecallMessage,onCreateTaskFromMessage,onCreateEventFromMessage,onImportEml,onExportEml,onCreateCategory,onEditCategory,onDeleteCategory,onToggleCategory,onToggleCategoryFavorite,onUseSavedSearch,onDeleteSavedSearch,onCreateFolder,onCreateSubfolder,onRenameFolder,onDeleteFolder,onMoveToFolder,onCopyToFolder,onMoveToAccount,onToggleFolderFavorite,onReorderFolder,onUpdateMetadata,onIgnoreConversation,onSetSenderCleanup,onAllowRemoteContent,onBlockSender,onTrustSender,onReleaseSender,focusMessageId,onConsumeMessageFocus,onFolderChange,onAccountFolderChange,onCompose,onNewMeeting,onOpenPeople,onAdd,onRefresh,onRefreshAll,onMessageAction,syncing,settings}:{transferDetails:ReactNode;onSelectedMessage:(message:MailMessage|undefined)=>void;accounts:AccountProfile[];messages:MailMessage[];unfilteredMessages:MailMessage[];activeAccount?:AccountProfile;folders:MailFolder[];folder:MailFolder;localDrafts:ComposeDraft[];categories:CategoryItem[];savedSearches:SavedSearchItem[];onOpenDraft:(draft:ComposeDraft)=>void;onComposeFromMessage:(message:MailMessage,mode:"reply"|"replyAll"|"forward")=>void;onForwardAsAttachment:(message:MailMessage)=>void;onComposeWithAttachments:(message:MailMessage)=>void;onResendMessage:(message:MailMessage)=>void;onRedirectMessage:(message:MailMessage)=>void;onRecallMessage:(message:MailMessage)=>void;onCreateTaskFromMessage:(message:MailMessage)=>void;onCreateEventFromMessage:(message:MailMessage)=>void;onImportEml?:()=>void;onExportEml:(message:MailMessage)=>void;onCreateCategory:()=>void;onEditCategory:(category:CategoryItem)=>void;onDeleteCategory:(category:CategoryItem)=>void;onToggleCategory:(message:MailMessage,category:CategoryItem)=>void;onToggleCategoryFavorite:(category:CategoryItem)=>void;onUseSavedSearch:(item:SavedSearchItem)=>void;onDeleteSavedSearch:(item:SavedSearchItem)=>void;onCreateFolder?:()=>void;onCreateSubfolder?:(folder:MailFolder)=>void;onRenameFolder?:(folder:MailFolder)=>void;onDeleteFolder?:(folder:MailFolder)=>void;onMoveToFolder?:(message:MailMessage,folder:MailFolder)=>void;onCopyToFolder?:(message:MailMessage,folder:MailFolder)=>void;onMoveToAccount?:(message:MailMessage,targetAccountId:string)=>void;onToggleFolderFavorite?:(folder:MailFolder)=>void;onReorderFolder?:(folder:MailFolder,direction:-1|1)=>void;onUpdateMetadata:(message:MailMessage,metadata:{importance?:"low"|"normal"|"high";snoozedUntil?:string;isMuted?:boolean;isPhishing?:boolean;isImportant?:boolean})=>void;onIgnoreConversation:(message:MailMessage)=>void;onSetSenderCleanup:(message:MailMessage)=>void;onAllowRemoteContent:(sender:string)=>void;onBlockSender:(email:string)=>void;onTrustSender:(email:string)=>void;onReleaseSender:(email:string)=>void;focusMessageId?:MessageFocus;onConsumeMessageFocus:(request:MessageFocus)=>void;onFolderChange:(folder:MailFolder)=>void;onAccountFolderChange:(accountId:string,folder:MailFolder)=>void;onCompose:()=>void;onNewMeeting:()=>void;onOpenPeople:()=>void;onAdd:()=>void;onRefresh:()=>void;onRefreshAll:()=>void;onMessageAction:(message:MessageIdentity,action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox")=>Promise<boolean>;syncing:boolean;settings:AppSettings}) {
+function MailView({transferDetails,onEditRemoteDraft,onEmptyRemoteFolder,onPermanentlyDelete,onSelectedMessage,accounts,messages,unfilteredMessages,activeAccount,folders,folder,localDrafts,categories,savedSearches,onOpenDraft,onComposeFromMessage,onForwardAsAttachment,onComposeWithAttachments,onResendMessage,onRedirectMessage,onRecallMessage,onCreateTaskFromMessage,onCreateEventFromMessage,onImportEml,onExportEml,onCreateCategory,onEditCategory,onDeleteCategory,onToggleCategory,onToggleCategoryFavorite,onUseSavedSearch,onDeleteSavedSearch,onCreateFolder,onCreateSubfolder,onRenameFolder,onDeleteFolder,onMoveToFolder,onCopyToFolder,onMoveToAccount,onToggleFolderFavorite,onReorderFolder,onUpdateMetadata,onIgnoreConversation,onSetSenderCleanup,onAllowRemoteContent,onBlockSender,onTrustSender,onReleaseSender,focusMessageId,onConsumeMessageFocus,onFolderChange,onAccountFolderChange,onCompose,onNewMeeting,onOpenPeople,onAdd,onRefresh,onRefreshAll,onMessageAction,syncing,settings}:{transferDetails:ReactNode;onEditRemoteDraft:(message:MailMessage)=>Promise<void>;onEmptyRemoteFolder:(folder:MailFolder)=>Promise<void>;onPermanentlyDelete:(messages:MailMessage[])=>Promise<void>;onSelectedMessage:(message:MailMessage|undefined)=>void;accounts:AccountProfile[];messages:MailMessage[];unfilteredMessages:MailMessage[];activeAccount?:AccountProfile;folders:MailFolder[];folder:MailFolder;localDrafts:ComposeDraft[];categories:CategoryItem[];savedSearches:SavedSearchItem[];onOpenDraft:(draft:ComposeDraft)=>void;onComposeFromMessage:(message:MailMessage,mode:"reply"|"replyAll"|"forward")=>void;onForwardAsAttachment:(message:MailMessage)=>void;onComposeWithAttachments:(message:MailMessage)=>void;onResendMessage:(message:MailMessage)=>void;onRedirectMessage:(message:MailMessage)=>void;onRecallMessage:(message:MailMessage)=>void;onCreateTaskFromMessage:(message:MailMessage)=>void;onCreateEventFromMessage:(message:MailMessage)=>void;onImportEml?:()=>void;onExportEml:(message:MailMessage)=>void;onCreateCategory:()=>void;onEditCategory:(category:CategoryItem)=>void;onDeleteCategory:(category:CategoryItem)=>void;onToggleCategory:(message:MailMessage,category:CategoryItem)=>void;onToggleCategoryFavorite:(category:CategoryItem)=>void;onUseSavedSearch:(item:SavedSearchItem)=>void;onDeleteSavedSearch:(item:SavedSearchItem)=>void;onCreateFolder?:()=>void;onCreateSubfolder?:(folder:MailFolder)=>void;onRenameFolder?:(folder:MailFolder)=>void;onDeleteFolder?:(folder:MailFolder)=>void;onMoveToFolder?:(message:MailMessage,folder:MailFolder)=>void;onCopyToFolder?:(message:MailMessage,folder:MailFolder)=>void;onMoveToAccount?:(message:MailMessage,targetAccountId:string)=>void;onToggleFolderFavorite?:(folder:MailFolder)=>void;onReorderFolder?:(folder:MailFolder,direction:-1|1)=>void;onUpdateMetadata:(message:MailMessage,metadata:{importance?:"low"|"normal"|"high";snoozedUntil?:string;isMuted?:boolean;isPhishing?:boolean;isImportant?:boolean})=>void;onIgnoreConversation:(message:MailMessage)=>void;onSetSenderCleanup:(message:MailMessage)=>void;onAllowRemoteContent:(sender:string)=>void;onBlockSender:(email:string)=>void;onTrustSender:(email:string)=>void;onReleaseSender:(email:string)=>void;focusMessageId?:MessageFocus;onConsumeMessageFocus:(request:MessageFocus)=>void;onFolderChange:(folder:MailFolder)=>void;onAccountFolderChange:(accountId:string,folder:MailFolder)=>void;onCompose:()=>void;onNewMeeting:()=>void;onOpenPeople:()=>void;onAdd:()=>void;onRefresh:()=>void;onRefreshAll:()=>void;onMessageAction:(message:MessageIdentity,action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox"|"restore")=>Promise<boolean>;syncing:boolean;settings:AppSettings}) {
   const [selectedId,setSelectedId] = useState<string>();
   const selectedMailboxId=activeAccount?.id??"__all__";
   const [expandedMailboxes,setExpandedMailboxes]=useState<string[]>(()=>readExpandedMailboxes());
@@ -766,11 +769,11 @@ function MailView({transferDetails,onSelectedMessage,accounts,messages,unfiltere
     }
   }
 
-  async function act(message:MailMessage, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
+  async function act(message:MailMessage, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox"|"restore") {
     const key=messageKey(message);
     const currentIndex=folderMessages.findIndex(item=>messageKey(item)===key);
-    if(!await onMessageAction(message, action))return;
-    if (["archive","delete","spam","inbox"].includes(action)) {
+    try{if(!await onMessageAction(message, action))return;}catch(reason){window.alert(reason instanceof Error?reason.message:String(reason));return;}
+    if (["archive","delete","spam","inbox","restore"].includes(action)) {
       const next=settings.openNextAfterDelete && currentIndex>=0 ? folderMessages[currentIndex+1]??folderMessages[currentIndex-1] : undefined;
       setSelectedId(current=>selectionAfterAction(current,key,next));
     }
@@ -861,6 +864,8 @@ function MailView({transferDetails,onSelectedMessage,accounts,messages,unfiltere
       <button type="button" className="ribbon-command" disabled={accounts.length===0||syncing} onClick={onRefreshAll}><Icon name="refresh" size={18}/><span>Enviar/Receber contas</span></button>
       <CommandMenu label="Mais comandos" className="ribbon-more">
         {transferDetails}
+        {(folder.role==="trash"||folder.role==="spam")&&<button type="button" className="danger-lite" disabled={!unfilteredMessages.some(message=>message.folder===folder.name)} onClick={()=>void onPermanentlyDelete(unfilteredMessages.filter(message=>message.folder===folder.name))}><Icon name="trash" size={16}/> Esvaziar {folder.role==="trash"?"lixeira":"spam"} (mensagens sincronizadas)</button>}
+        {activeAccount&&activeAccount.incomingProtocol!=="pop3"&&(folder.role==="trash"||folder.role==="spam")&&<button type="button" className="danger-lite" onClick={()=>void onEmptyRemoteFolder(folder)}><Icon name="trash" size={16}/> Esvaziar toda a pasta no servidor</button>}
         <button type="button" onClick={onRefresh} disabled={accounts.length===0||syncing}><Icon name="refresh" size={16}/> Sincronizar pasta atual</button>
         {onImportEml&&<button type="button" onClick={onImportEml}><Icon name="upload" size={16}/> Importar EML ou MSG</button>}
         <button type="button" onClick={()=>setConversationView(value=>!value)}><Icon name="people" size={16}/> {conversationView?"Exibir mensagens individuais":"Agrupar por conversa"}</button>
@@ -949,7 +954,9 @@ function MailView({transferDetails,onSelectedMessage,accounts,messages,unfiltere
           <button className="secondary" onClick={()=>onResendMessage(selected)}><Icon name="send" size={15}/> Reenviar</button>
           <button className="secondary" disabled={!canForward} onClick={()=>onRedirectMessage(selected)}><Icon name="forward" size={15}/> Redirecionar</button>
           {folder.role==="sent"&&<button className="secondary danger-lite" onClick={()=>onRecallMessage(selected)}><Icon name="refresh" size={15}/> Recolher envio</button>}
-          {folder.role==="trash"&&<button className="secondary" onClick={()=>void act(selected,"inbox")}><Icon name="inbox" size={15}/> Restaurar</button>}
+          {folder.role==="trash"&&<button className="secondary" onClick={()=>void act(selected,selected.remoteFolder==="POP3"||!selected.remoteId?"restore":"inbox")}><Icon name="inbox" size={15}/> {selected.remoteFolder==="POP3"||!selected.remoteId?"Restaurar para a pasta original":"Restaurar para a caixa de entrada"}</button>}
+          {folder.role==="trash"&&onMoveToFolder&&selected.remoteId&&selected.remoteFolder!=="POP3"&&<label className="ribbon-move"><span>Restaurar para</span><select aria-label="Restaurar mensagem para outra pasta" value="" onChange={event=>{const target=folders.find(item=>item.path===event.target.value);if(target)onMoveToFolder(selected,target);}}><option value="">Selecionar pasta</option>{folders.filter(item=>!["trash","spam","flagged"].includes(item.role)).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select></label>}
+          {folder.role==="spam"?<button type="button" onClick={()=>void act(selected,"inbox")}><Icon name="inbox" size={15}/> Não é spam</button>:<button type="button" onClick={()=>void act(selected,"spam")}><Icon name="spam" size={15}/> Marcar como spam</button>}
           <button className="secondary" onClick={()=>snooze(selected)}><Icon name="clock" size={15}/> Adiar</button>
           <button className={selected.isImportant?"secondary active":"secondary"} onClick={()=>onUpdateMetadata(selected,{isImportant:!selected.isImportant})}><Icon name="star" size={15}/> Importante</button>
           <button className={selected.isMuted?"secondary active":"secondary"} onClick={()=>onUpdateMetadata(selected,{isMuted:!selected.isMuted})}><Icon name="moon" size={15}/> {selected.isMuted?"Liberar conversa":"Silenciar"}</button>
@@ -970,12 +977,14 @@ function MailView({transferDetails,onSelectedMessage,accounts,messages,unfiltere
               <button type="button" onClick={()=>setImmersiveOpen(true)}><Icon name="expand" size={16}/> Leitura imersiva</button>
               <button type="button" onClick={()=>setReadingToolsOpen(value=>!value)}><Icon name="more" size={16}/> Ferramentas de leitura</button>
               <button type="button" onClick={()=>messageCommand("delete")}><Icon name="trash" size={16}/> Excluir</button>
+              {(folder.role==="trash"||folder.role==="spam")&&<button type="button" className="danger-lite" onClick={()=>void onPermanentlyDelete([selected])}><Icon name="trash" size={16}/> Excluir definitivamente</button>}
               <button type="button" onClick={()=>messageCommand("archive")}><Icon name="archive" size={16}/> Arquivar</button>
             </CommandMenu>
           </div>
         </div>
         {categories.length>0&&<div className="message-categories">{categories.map(category=>{const active=selected.categories.includes(category.name);return <button key={category.id} className={active?"category-chip active":"category-chip"} onClick={()=>onToggleCategory(selected,category)}><i style={{background:category.color}}/>{category.name}</button>;})}</div>}
         {readingToolsOpen&&activeAccount&&folders.length>1&&<div className="move-folder-row"><span>Organizar</span>{onMoveToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onMoveToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Mover para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}{onCopyToFolder&&<select defaultValue="" onChange={e=>{const target=folders.find(item=>item.path===e.target.value);if(target){onCopyToFolder(selected,target);e.currentTarget.value="";}}}><option value="" disabled>Copiar para...</option>{folders.filter(item=>item.path!==selected.remoteFolder).map(item=><option key={item.path} value={item.path}>{item.name}</option>)}</select>}</div>}
+        {folder.role==="drafts"&&<button type="button" className="secondary" onClick={()=>void onEditRemoteDraft(selected)}><Icon name="draft" size={16}/> Editar cópia local do rascunho</button>}
         <SafeMessageBody key={messageKey(selected)} message={selected} settings={settings} onAllowRemote={onAllowRemoteContent} beforeBody={selected.hasAttachments ? <ReceivedAttachments key={JSON.stringify([selected.accountId,selected.id])} message={selected} canCopy={canCopy}/> : undefined}/>
         {providerPolicy&&(providerPolicy.sensitivityLabelId||!providerPolicy.reactionsAllowed||!providerPolicy.canForward||!providerPolicy.canCopy)&&<div className="provider-policy-banner"><Icon name="shield" size={14}/><div><b>Política do provedor aplicada</b><span>{providerPolicy.sensitivityLabelId?`Rótulo ${providerPolicy.sensitivityLabelId}. `:""}{!providerPolicy.canForward?"Encaminhamento bloqueado. ":""}{!providerPolicy.canCopy?"Cópia bloqueada. ":""}{!providerPolicy.reactionsAllowed?"Reações desativadas pelo remetente/servidor.":""}</span></div></div>}
         {readingToolsOpen&&providerPolicy?.reactionsAllowed!==false&&folder.role!=="sent"&&<div className="message-reactions" aria-label="Reagir à mensagem">
@@ -1581,10 +1590,13 @@ function UnlockedApp() {
   }
 
   async function moveToFolder(message: MailMessage, target: MailFolder) {
-    const updated = await bridge.moveMessageToFolder(message.accountId,message.id,target.path,target.name);
-    setMessages(await bridge.listCachedMessages(unified ? undefined : message.accountId));
-    void pushCloudMessage(updated).catch(() => undefined);
-    void bridge.flushMailActions(message.accountId).catch(() => undefined);
+    try{
+      const updated = await bridge.moveMessageToFolder(message.accountId,message.id,target.path,target.name);
+      setMessages(current=>current.map(item=>messageKey(item)===messageKey(updated)?updated:item));
+      void pushCloudMessage(updated).catch(() => undefined);
+      await bridge.flushMailActions(message.accountId);
+      void requestMailboxRef.current(message.accountId,target.path,target.name,2).catch(()=>undefined);
+    }catch(reason){window.alert(reason instanceof Error?reason.message:String(reason));}
   }
 
   async function copyToFolder(message: MailMessage, target: MailFolder) {
@@ -2015,6 +2027,35 @@ function UnlockedApp() {
   function openDraft(draft: ComposeDraft) {
     setDraftToOpen(draft);
     setComposeOpen(true);
+  }
+
+  const importingDraft=useRef(false);
+  async function editRemoteDraft(message:MailMessage) {
+    if(importingDraft.current||composeOpen||message.folder!=="Rascunhos")return;
+    const account=profileAccounts.find(item=>item.id===message.accountId);
+    if(!account)return;
+    importingDraft.current=true;
+    try{
+      const docs=await bridge.listWorkspace<ComposeDraft>("draft");
+      const existing=docs.find(doc=>doc.payload.accountId===message.accountId&&doc.payload.sourceDraftId===message.id);
+      if(existing){openDraft(existing.payload);return;}
+      const id=crypto.randomUUID();
+      const attachments=message.hasAttachments?await bridge.stageMessageAttachments(id,message.accountId,message.id):[];
+      const bodyHtml=sanitizeImportedDraftHtml(message.bodyHtml??"");
+      const draft:ComposeDraft={
+        id,accountId:account.id,fromAddress:account.email,
+        sourceDraftId:message.id,
+        to:message.to.map(item=>item.email).join(", "),
+        cc:(message.cc??[]).map(item=>item.email).join(", "),
+        bcc:(message.bcc??[]).map(item=>item.email).join(", "),
+        subject:message.subject,bodyText:message.bodyText??message.preview,
+        bodyHtml,mode:bodyHtml?"rich":"plain",attachments,
+      };
+      const saved=await bridge.upsertWorkspace({id,kind:"draft",updatedAt:new Date().toISOString(),payload:draft});
+      openDraft(saved.payload);
+      void refreshDrafts();
+    }catch(reason){window.alert(reason instanceof Error?reason.message:String(reason));}
+    finally{importingDraft.current=false;}
   }
 
   function composeFromMessage(message: MailMessage, mode: "reply" | "replyAll" | "forward") {
@@ -2804,7 +2845,7 @@ function UnlockedApp() {
     }
 
     let cancelled = false;
-    setMailFolders(activeAccount.incomingProtocol==="pop3"?[FALLBACK_FOLDERS[0]]:FALLBACK_FOLDERS);
+    setMailFolders(activeAccount.incomingProtocol==="pop3"?POP3_FOLDERS:FALLBACK_FOLDERS);
     setSelectedFolder(requested??FALLBACK_FOLDERS[0]);
     bridge.listFolders(activeAccount.id)
       .then((folders)=>{
@@ -3114,6 +3155,8 @@ function UnlockedApp() {
           syncAuxiliary(account);
         }
         if(!latestAccounts.current.some(item=>item.id===accountId&&!item.muted))return imported;
+        await syncCloudMessageTombstones(accountId).catch(()=>undefined);
+        after=await bridge.listCachedMessages(accountId);
         showSnapshot(after);
         void pushCloudMessages(after).catch(()=>undefined);
         mailboxFailures.current.delete(key);
@@ -3516,13 +3559,61 @@ function UnlockedApp() {
     manualSyncRunning.current=true;
     try{
       const folder=latestFolder.current;
-      const jobs=targets.map(account=>requestMailboxRef.current(account.id,allAccounts||scope.unified?"INBOX":folder.path,allAccounts||scope.unified?"Caixa de entrada":folder.name,2));
+      const jobs=targets.map(account=>{const inbox=allAccounts||scope.unified||account.incomingProtocol==="pop3";return requestMailboxRef.current(account.id,inbox?"INBOX":folder.path,inbox?"Caixa de entrada":folder.name,2);});
       if(allAccounts)await Promise.allSettled([bridge.flushOutbox(),...jobs]);
       else await Promise.allSettled(jobs);
     }finally{manualSyncRunning.current=false;publishReceiveHealth();}
   }
 
-  async function applyMessageAction(identity:MessageIdentity, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox") {
+  const permanentDeletionRunning=useRef(false);
+  async function emptyRemoteFolder(folder:MailFolder) {
+    const account=activeAccount;
+    if(permanentDeletionRunning.current||!account||account.incomingProtocol==="pop3"||!["spam","trash"].includes(folder.role))return;
+    permanentDeletionRunning.current=true;
+    try{
+      const plan=await bridge.prepareFolderDeletion(account.id,folder.path);
+      if(plan.accountId!==account.id||plan.mailbox!==folder.path)throw new Error("Identidade do plano divergente.");
+      if(!plan.uids.length){window.alert("A pasta remota já está vazia.");return;}
+      if(!window.confirm(`Excluir definitivamente ${plan.uids.length} mensagem(ns) de ${folder.name} no servidor de ${account.email}, inclusive as ainda não baixadas? Esta ação não pode ser desfeita.`))return;
+      try{
+        const count=await bridge.executeFolderDeletion(plan);
+        window.alert(`${count} mensagem(ns) confirmada(s) como excluída(s) no servidor.`);
+      }finally{
+        const snapshot=await bridge.listCachedMessages(account.id);
+        const scope=currentMailbox.current;
+        if(scope.unified)setMessages(current=>replaceAccountSnapshot(current,account.id,snapshot));
+        else if(scope.accountId===account.id)setMessages(snapshot);
+        void syncCloudMessageTombstones(account.id).catch(()=>undefined);
+        void requestMailboxRef.current(account.id,folder.path,folder.name,2).catch(()=>undefined);
+      }
+    }catch(reason){window.alert(reason instanceof Error?reason.message:String(reason));}
+    finally{permanentDeletionRunning.current=false;}
+  }
+
+  async function permanentlyDeleteMessages(targets:MailMessage[]) {
+    if(permanentDeletionRunning.current)return;
+    const allowed=new Set(profileAccounts.map(account=>account.id));
+    const unique=[...new Map(targets.filter(message=>allowed.has(message.accountId)&&(!activeAccount||message.accountId===activeAccount.id)&&["Spam","Lixeira"].includes(message.folder)).map(message=>[messageKey(message),message])).values()];
+    if(!unique.length||!window.confirm(`Excluir definitivamente ${unique.length} mensagem(ns) sincronizada(s)? Esta ação não pode ser desfeita. Em POP3, a exclusão é somente local.`))return;
+    permanentDeletionRunning.current=true;
+    const affected=new Set<string>();
+    const errors:string[]=[];
+    try{
+      for(const message of unique){
+        try{
+          await bridge.permanentlyDeleteMessage(message.accountId,message.id);
+          affected.add(message.accountId);
+          setMessages(current=>current.filter(item=>messageKey(item)!==messageKey(message)));
+        }catch(reason){errors.push(reason instanceof Error?reason.message:String(reason));}
+      }
+      for(const accountId of affected){
+        try{await syncCloudMessageTombstones(accountId);}catch{errors.push("Exclusão local confirmada; a nuvem será sincronizada novamente.");}
+      }
+      if(errors.length)window.alert(`${errors.length} aviso(s). ${errors[0]}`);
+    }finally{permanentDeletionRunning.current=false;}
+  }
+
+  async function applyMessageAction(identity:MessageIdentity, action:"read"|"unread"|"flag"|"unflag"|"pin"|"unpin"|"archive"|"delete"|"spam"|"inbox"|"restore") {
     if (action==="delete" && settings.confirmBeforeDelete && !window.confirm("Excluir esta mensagem?")) return false;
     const message = findSelectedMessage(messages,messageKey(identity));
     if(!message || (activeAccount&&activeAccount.id!==identity.accountId))return false;
@@ -3651,7 +3742,7 @@ function UnlockedApp() {
             {sendFeedback&&<div className="transfer-feedback-detail"><b>{sendFeedback.title}</b><small>{sendFeedback.detail}</small><button type="button" className="secondary" onClick={()=>setSendFeedback(null)}>Dispensar aviso</button></div>}
             <button type="button" className="secondary" disabled={!profileAccounts.length||manualSyncRunning.current} onClick={()=>void syncNow(true)}><Icon name="refresh" size={14}/> Enviar/receber agora</button>
           </div>
-        </details>} onSelectedMessage={setGeminiSelectedMail} accounts={profileAccounts} messages={filtered} unfilteredMessages={scoped} activeAccount={activeAccount} folders={mailFolders} folder={selectedFolder} localDrafts={localDrafts} categories={categories} savedSearches={savedSearches} onOpenDraft={openDraft} onComposeFromMessage={composeFromMessage} onForwardAsAttachment={(message)=>void forwardAsAttachment(message)} onComposeWithAttachments={(message)=>void composeWithAttachments(message)} onResendMessage={(message)=>void resendMessage(message)} onRedirectMessage={(message)=>void redirectMessage(message)} onRecallMessage={(message)=>void recallMessage(message)} onCreateTaskFromMessage={(message)=>void createTaskFromMessage(message)} onCreateEventFromMessage={(message)=>void createEventFromMessage(message)} onImportEml={activeAccount?()=>void importEml():undefined} onExportEml={(message)=>void exportEml(message)} onCreateCategory={()=>void createCategory()} onEditCategory={(category)=>void editCategory(category)} onDeleteCategory={(category)=>void deleteCategory(category)} onToggleCategory={(message,category)=>void toggleMessageCategory(message,category)} onToggleCategoryFavorite={(category)=>void toggleCategoryFavorite(category)} onUseSavedSearch={(item)=>setSearch(item.query)} onDeleteSavedSearch={(item)=>void deleteSavedSearch(item)} onCreateFolder={activeAccount?()=>void createCustomFolder():undefined} onCreateSubfolder={activeAccount?(folder)=>void createCustomFolder(folder):undefined} onRenameFolder={activeAccount?(folder)=>void renameCustomFolder(folder):undefined} onDeleteFolder={activeAccount?(folder)=>void deleteCustomFolder(folder):undefined} onMoveToFolder={activeAccount?(message,folder)=>void moveToFolder(message,folder):undefined} onCopyToFolder={activeAccount?(message,folder)=>void copyToFolder(message,folder):undefined} onMoveToAccount={(message,targetAccountId)=>void moveMessageAcrossAccounts(message,targetAccountId)} onToggleFolderFavorite={activeAccount?(folder)=>void toggleFolderFavorite(folder):undefined} onReorderFolder={activeAccount?(folder,direction)=>reorderFolder(folder,direction):undefined} onUpdateMetadata={(message,metadata)=>void updateMessageMetadata(message,metadata)} onIgnoreConversation={(message)=>void ignoreConversation(message)} onSetSenderCleanup={setSenderCleanup} onAllowRemoteContent={(sender)=>setSettings((current)=>({...current,remoteContentAllowedSenders:[...new Set([...(current.remoteContentAllowedSenders??[]),sender.toLocaleLowerCase("pt-BR")])]}))} onBlockSender={(email)=>addPolicy("blockedSenders",email)} onTrustSender={(email)=>addPolicy("trustedSenders",email)} onReleaseSender={releaseSender} focusMessageId={focusMessageId} onConsumeMessageFocus={consumeMessageFocus} onFolderChange={next=>selectAccountFolder(activeAccount?.id??"__all__",next)} onAccountFolderChange={selectAccountFolder} onCompose={startNewMessage} onNewMeeting={()=>startMeeting()} onOpenPeople={()=>{setSearch("");setSection("people");}} onAdd={()=>setAccountOpen(true)} onRefresh={()=>void syncNow()} onRefreshAll={()=>void syncNow(true)} onMessageAction={applyMessageAction} syncing={receiveCount>0} settings={{...settings,mailPageSize:settings.memorySaverEnabled?25:(settings.mailPageSize??50)}}/>} 
+        </details>} onEditRemoteDraft={editRemoteDraft} onEmptyRemoteFolder={emptyRemoteFolder} onPermanentlyDelete={permanentlyDeleteMessages} onSelectedMessage={setGeminiSelectedMail} accounts={profileAccounts} messages={filtered} unfilteredMessages={scoped} activeAccount={activeAccount} folders={mailFolders} folder={selectedFolder} localDrafts={localDrafts.filter(draft=>profileAccounts.some(account=>account.id===draft.accountId)&&(!activeAccount||activeAccount.id===draft.accountId))} categories={categories} savedSearches={savedSearches} onOpenDraft={openDraft} onComposeFromMessage={composeFromMessage} onForwardAsAttachment={(message)=>void forwardAsAttachment(message)} onComposeWithAttachments={(message)=>void composeWithAttachments(message)} onResendMessage={(message)=>void resendMessage(message)} onRedirectMessage={(message)=>void redirectMessage(message)} onRecallMessage={(message)=>void recallMessage(message)} onCreateTaskFromMessage={(message)=>void createTaskFromMessage(message)} onCreateEventFromMessage={(message)=>void createEventFromMessage(message)} onImportEml={activeAccount?()=>void importEml():undefined} onExportEml={(message)=>void exportEml(message)} onCreateCategory={()=>void createCategory()} onEditCategory={(category)=>void editCategory(category)} onDeleteCategory={(category)=>void deleteCategory(category)} onToggleCategory={(message,category)=>void toggleMessageCategory(message,category)} onToggleCategoryFavorite={(category)=>void toggleCategoryFavorite(category)} onUseSavedSearch={(item)=>setSearch(item.query)} onDeleteSavedSearch={(item)=>void deleteSavedSearch(item)} onCreateFolder={activeAccount&&activeAccount.incomingProtocol!=="pop3"?()=>void createCustomFolder():undefined} onCreateSubfolder={activeAccount&&activeAccount.incomingProtocol!=="pop3"?(folder)=>void createCustomFolder(folder):undefined} onRenameFolder={activeAccount?(folder)=>void renameCustomFolder(folder):undefined} onDeleteFolder={activeAccount?(folder)=>void deleteCustomFolder(folder):undefined} onMoveToFolder={activeAccount&&activeAccount.incomingProtocol!=="pop3"?(message,folder)=>void moveToFolder(message,folder):undefined} onCopyToFolder={activeAccount&&activeAccount.incomingProtocol!=="pop3"?(message,folder)=>void copyToFolder(message,folder):undefined} onMoveToAccount={(message,targetAccountId)=>void moveMessageAcrossAccounts(message,targetAccountId)} onToggleFolderFavorite={activeAccount?(folder)=>void toggleFolderFavorite(folder):undefined} onReorderFolder={activeAccount?(folder,direction)=>reorderFolder(folder,direction):undefined} onUpdateMetadata={(message,metadata)=>void updateMessageMetadata(message,metadata)} onIgnoreConversation={(message)=>void ignoreConversation(message)} onSetSenderCleanup={setSenderCleanup} onAllowRemoteContent={(sender)=>setSettings((current)=>({...current,remoteContentAllowedSenders:[...new Set([...(current.remoteContentAllowedSenders??[]),sender.toLocaleLowerCase("pt-BR")])]}))} onBlockSender={(email)=>addPolicy("blockedSenders",email)} onTrustSender={(email)=>addPolicy("trustedSenders",email)} onReleaseSender={releaseSender} focusMessageId={focusMessageId} onConsumeMessageFocus={consumeMessageFocus} onFolderChange={next=>selectAccountFolder(activeAccount?.id??"__all__",next)} onAccountFolderChange={selectAccountFolder} onCompose={startNewMessage} onNewMeeting={()=>startMeeting()} onOpenPeople={()=>{setSearch("");setSection("people");}} onAdd={()=>setAccountOpen(true)} onRefresh={()=>void syncNow()} onRefreshAll={()=>void syncNow(true)} onMessageAction={applyMessageAction} syncing={receiveCount>0} settings={{...settings,mailPageSize:settings.memorySaverEnabled?25:(settings.mailPageSize??50)}}/>} 
         {section==="calendar"&&<PersistentCalendarView accounts={profileAccounts} settings={settings} initialMeeting={meetingDraft} onMeetingOpened={()=>setMeetingDraft(null)}/>} 
         {section==="people"&&<PersistentPeopleView query={search} accounts={profileAccounts}/>}
         {section==="tasks"&&<PersistentTasksView onOpenRelatedMessage={(messageId)=>void openRelatedMessage(messageId)}/>} 

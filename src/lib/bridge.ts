@@ -123,8 +123,13 @@ export const bridge = {
   cancelOperation: (operationId: string): Promise<boolean> => command("cancel_operation", { operationId }),
   listQueue: (): Promise<QueueOperation[]> => command("list_queue"),
   flushOutbox,
-  messageAction: (accountId: string, messageId: string, action: "read" | "unread" | "flag" | "unflag" | "pin" | "unpin" | "archive" | "delete" | "spam" | "inbox"): Promise<MailMessage> =>
+  messageAction: (accountId: string, messageId: string, action: "read" | "unread" | "flag" | "unflag" | "pin" | "unpin" | "archive" | "delete" | "spam" | "inbox" | "restore"): Promise<MailMessage> =>
     command("message_action", { accountId, messageId, action }),
+  prepareFolderDeletion: (accountId: string, mailbox: string): Promise<RemoteDeletionPlan> => command("prepare_folder_deletion",{accountId,mailbox}),
+  executeFolderDeletion: (plan: RemoteDeletionPlan): Promise<number> => command("execute_folder_deletion",{plan}),
+  permanentlyDeleteMessage: (accountId: string, messageId: string): Promise<void> => command("permanently_delete_message", {accountId,messageId}),
+  listMessageTombstones: (accountId: string): Promise<string[]> => command("list_message_tombstones", {accountId}),
+  applyMessageTombstones: (accountId: string, messageIds: string[]): Promise<void> => command("apply_message_tombstones", {accountId,messageIds}),
   moveMessageToFolder: (accountId: string, messageId: string, targetPath: string, targetLabel: string): Promise<MailMessage> =>
     command("move_message_to_folder", { accountId, messageId, targetPath, targetLabel }),
   moveMessageToAccount: (sourceAccountId: string, messageId: string, targetAccountId: string, targetMailbox = "INBOX"): Promise<void> =>
@@ -160,3 +165,5 @@ export const bridge = {
   exportWorkspace: (): Promise<WorkspaceDocument[]> => command("export_workspace"),
   importWorkspace: (documents: WorkspaceDocument[]): Promise<number> => command("import_workspace", { documents })
 };
+
+export interface RemoteDeletionPlan { accountId: string; mailbox: string; uidValidity: number; uids: number[] }

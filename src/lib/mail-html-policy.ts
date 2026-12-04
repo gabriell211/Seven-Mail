@@ -53,3 +53,42 @@ export function safeTableSpan(value: string): string | null {
   const number = Number(value);
   return number >= 1 && number <= 100 ? String(number) : null;
 }
+
+
+/** Import into an editable document, never injecting untrusted mail HTML.
+ * Templates are inert; reconstruct allowed elements rather than copying attributes. */
+export function sanitizeImportedDraftHtml(raw:string):string {
+  const source=document.createElement("template");
+  source.innerHTML=raw;
+  const output=document.createElement("div");
+  function copy(node:Node,parent:Node):void {
+    if(node.nodeType===Node.TEXT_NODE){parent.appendChild(document.createTextNode(node.textContent??""));return;}
+    if(!(node instanceof Element))return;
+    const tag=node.localName;
+    const policy=htmlElementPolicy(tag,node.namespaceURI);
+    if(policy==="drop")return;
+    if(policy==="unwrap"){for(const child of Array.from(node.childNodes))copy(child,parent);return;}
+    if(tag==="img"){
+      const result=safeMailImage(node.getAttribute("src")??"",false);
+      if(result.kind!=="allow")return;
+      const image=document.createElement("img");
+      image.src=result.src;
+      image.alt=node.getAttribute("alt")??"";
+      parent.appendChild(image);
+      return;
+    }
+    const clean=document.createElement(tag);
+    if(tag==="a"){
+      // Keep the label but make imported links inert in the rich editor.
+      const href=safeMailLink(node.getAttribute("href")??"");
+      if(href)clean.setAttribute("title",href);
+    }
+    if(tag==="td"||tag==="th"){
+      for(const name of ["colspan","rowspan"]){const span=safeTableSpan(node.getAttribute(name)??"");if(span)clean.setAttribute(name,span);}
+    }
+    for(const child of Array.from(node.childNodes))copy(child,clean);
+    parent.appendChild(clean);
+  }
+  for(const child of Array.from(source.content.childNodes))copy(child,output);
+  return output.innerHTML;
+}

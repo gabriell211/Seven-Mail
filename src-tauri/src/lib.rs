@@ -736,11 +736,15 @@ fn list_mail_folders_blocking(account_id: String) -> Result<Vec<MailFolder>, Str
         .find(|item| item.id == account_id)
         .ok_or_else(|| "Conta não encontrada.".to_string())?;
     if account.incoming_protocol.eq_ignore_ascii_case("pop3") {
-        // POP3 does not expose remote folders. Showing Archive/Spam/Trash here
-        // would make the UI claim capabilities the protocol does not have.
-        Ok(vec![
-            MailFolder { name: "Caixa de entrada".into(), path: "INBOX".into(), role: "inbox".into() },
-        ])
+        // POP3 exposes only a remote inbox. The remaining folders are local.
+        Ok([
+            ("Caixa de entrada", "INBOX", "inbox"),
+            ("Rascunhos", "local:Drafts", "drafts"),
+            ("Enviados", "local:Sent", "sent"),
+            ("Arquivados", "local:Archive", "archive"),
+            ("Spam", "local:Junk", "spam"),
+            ("Lixeira", "local:Trash", "trash"),
+        ].into_iter().map(|(name,path,role)| MailFolder { name: name.into(), path: path.into(), role: role.into() }).collect())
     } else {
         imap_sync::list_folders(&account)
     }
@@ -1050,6 +1054,71 @@ async fn message_action(account_id: String, message_id: String, action: String) 
 fn message_action_blocking(account_id: String, message_id: String, action: String) -> Result<MailMessage, String> {
     app_lock::require_unlocked()?;
     storage::apply_message_action(&AppPaths::resolve()?, &account_id, &message_id, &action)
+}
+
+#[tauri::command]
+async fn permanently_delete_message(account_id: String, message_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || with_account_io(&account_id, || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        let account = storage::list_accounts(&paths)?.into_iter().find(|a| a.id == account_id)
+            .ok_or("Conta não encontrada.")?;
+        let message = storage::load_message_for_permanent_delete(&paths, &account_id, &message_id)?;
+        if account.incoming_protocol.eq_ignore_ascii_case("pop3") || message.remote_id.is_none() {
+            // POP3 deletion is local only; never send DELE to the server.
+            storage::tombstone_message(&paths, &account_id, &message_id)
+        } else {
+            imap_sync::permanently_delete(&paths, &account, &message)
+        }
+    })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn prepare_folder_deletion(account_id: String, mailbox: String) -> Result<imap_sync::RemoteDeletionPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || with_account_io(&account_id, || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        let account = storage::list_accounts(&paths)?.into_iter().find(|a| a.id == account_id)
+            .ok_or("Conta não encontrada.")?;
+        if account.incoming_protocol.eq_ignore_ascii_case("pop3") { return Err("POP3 possui somente pastas locais.".into()); }
+        imap_sync::prepare_folder_deletion(&account, &mailbox)
+    })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn execute_folder_deletion(plan: imap_sync::RemoteDeletionPlan) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || with_account_io(&plan.account_id, || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        let account = storage::list_accounts(&paths)?.into_iter().find(|a| a.id == plan.account_id)
+            .ok_or("Conta não encontrada.")?;
+        if account.incoming_protocol.eq_ignore_ascii_case("pop3") { return Err("POP3 possui somente pastas locais.".into()); }
+        imap_sync::execute_folder_deletion(&paths, &account, &plan)
+    })).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_message_tombstones(account_id: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app_lock::require_unlocked()?;
+        storage::list_message_tombstones(&AppPaths::resolve()?, &account_id)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn apply_message_tombstones(account_id: String, message_ids: Vec<String>) -> Result<(), String> {
+    if message_ids.len() > 200 { return Err("Limite de registros de exclusão excedido.".into()); }
+    tauri::async_runtime::spawn_blocking(move || with_account_io(&account_id, || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        if !storage::list_accounts(&paths)?.iter().any(|a| a.id == account_id) {
+            return Err("Conta não encontrada.".into());
+        }
+        for id in message_ids {
+            storage::tombstone_message(&paths, &account_id, &id)?;
+        }
+        Ok(())
+    })).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1617,6 +1686,11 @@ pub fn run() {
             list_queue,
             flush_outbox,
             message_action,
+            permanently_delete_message,
+            prepare_folder_deletion,
+            execute_folder_deletion,
+            list_message_tombstones,
+            apply_message_tombstones,
             move_message_to_folder,
             move_message_to_account,
             clear_cache,
