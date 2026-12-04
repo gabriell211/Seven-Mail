@@ -16,7 +16,7 @@ const CATEGORIES=[
  ["data","Dados e backup","database","Gerencie armazenamento, importação e exportação.","pst backup cache restaurar"],
  ["cloud","Nuvem Seven","cloud","Gerencie sua integração com a nuvem.","cloud armazenamento"],
  ["extensions","Extensões","puzzle","Gerencie as extensões do aplicativo.","plugins extensões"],
- ["about","Sobre o Seven Mail","info","Informações e atualizações do aplicativo.","versão atualização licença"],
+ ["about","Sobre","info","Informações, desenvolvedor, contato e atualizações do aplicativo.","versão atualização licença Gabriel Barcelos Seven Desk sistemas contato"],
 ] as const satisfies readonly (readonly [string,string,IconName,string,string])[];
 type Category=typeof CATEGORIES[number][0];
 const normalize=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
