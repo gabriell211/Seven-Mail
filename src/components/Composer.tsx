@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Icon } from "../icons";
 import { bridge } from "../lib/bridge";
-import { defaultSignature,managedSignatureHtml,replaceManagedSignature,composedPlainText } from "../lib/signatures";
+import { defaultSignature,managedSignatureHtml,replaceManagedSignature,composedPlainText,prepareComposeHtml,placeComposeCaret } from "../lib/signatures";
 import type { AccountProfile, AppSettings, ContactItem, ContentBlockItem, MailTemplateItem, QueuedAttachment, SignatureItem, WorkspaceDocument } from "../types";
 
 interface SpeechRecognitionLike {
@@ -165,7 +165,7 @@ export function Composer({
   onQueued: (info: QueuedSendInfo) => void;
 }) {
   const [draft, setDraft] = useState<ComposeDraft>(() => {
-    if (initialDraft) return {...initialDraft,mode:"rich",bodyHtml:initialDraft.bodyHtml||plainTextToHtml(initialDraft.bodyText)};
+    if (initialDraft) return {...initialDraft,mode:"rich",bodyHtml:prepareComposeHtml(initialDraft.bodyHtml||plainTextToHtml(initialDraft.bodyText))};
 
     const accountId = initialAccountId ?? accounts.find((account) => account.isDefault)?.id ?? accounts[0]?.id ?? "";
     const signature = defaultSignature(signatures,accountId);
@@ -180,7 +180,7 @@ export function Composer({
       bcc: "",
       subject: "",
       bodyText: signatureText ? `\n\n${signatureText}` : "",
-      bodyHtml: signature ? `<div><br></div>${managedSignatureHtml(signature)}` : "",
+      bodyHtml: signature ? prepareComposeHtml(managedSignatureHtml(signature)) : "",
       mode: "rich",
       priority: "normal",
       requestReadReceipt: false,
@@ -211,6 +211,8 @@ export function Composer({
   const [smimeIdentity,setSmimeIdentity]=useState(false);
   const [uploadProgress,setUploadProgress]=useState<{done:number;total:number;name:string}|null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const editorInitialized=useRef(false);
+  const editorSelection=useRef<Range|null>(null);
   const finishedRef = useRef(false);
   const closingRef=useRef(false);
   const lastDraftVersion=useRef(0);
@@ -309,10 +311,18 @@ export function Composer({
     return ()=>{disposed=true;};
   },[account?.id,account?.ldapUrl]);
 
-  useEffect(() => {
-    if (draft.mode !== "rich" || !editorRef.current) return;
-    if (document.activeElement !== editorRef.current && editorRef.current.innerHTML !== draft.bodyHtml) {
-      editorRef.current.innerHTML = draft.bodyHtml;
+  useLayoutEffect(() => {
+    const editor=editorRef.current;
+    if(draft.mode!=="rich"||!editor)return;
+    if(editor.innerHTML!==draft.bodyHtml){
+      editor.innerHTML=draft.bodyHtml;
+      editorSelection.current=null;
+      if(document.activeElement===editor)placeComposeCaret(editor);
+    }
+    if(!editorInitialized.current){
+      editorInitialized.current=true;
+      editor.focus();
+      placeComposeCaret(editor);
     }
   }, [draft.bodyHtml, draft.mode]);
 
@@ -388,12 +398,37 @@ export function Composer({
     }
   }
 
+  function rememberEditorSelection(){
+    const editor=editorRef.current;
+    const selection=window.getSelection();
+    if(editor&&selection?.rangeCount&&editor.contains(selection.getRangeAt(0).commonAncestorContainer)){
+      editorSelection.current=selection.getRangeAt(0).cloneRange();
+    }
+  }
+
+  function focusMessageEditor(){
+    const editor=editorRef.current;
+    if(!editor)return;
+    const selection=window.getSelection();
+    const range=editorSelection.current;
+    const hasSelection=Boolean(selection?.rangeCount&&editor.contains(selection.getRangeAt(0).commonAncestorContainer));
+    editor.focus();
+    if(hasSelection)return;
+    if(selection&&range&&editor.contains(range.commonAncestorContainer)){
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }else{
+      placeComposeCaret(editor);
+    }
+  }
+
   function syncEditor() {
     const editor = editorRef.current;
     if (!editor) return;
+    rememberEditorSelection();
     setDraft((current) => ({
       ...current,
-      bodyText: editor.innerText,
+      bodyText: composedPlainText(editor.innerHTML),
       bodyHtml: editor.innerHTML,
     }));
   }
@@ -428,7 +463,7 @@ export function Composer({
       const text=transcript.trim();
       if(!text) return;
       if(draft.mode==="rich"){
-        editorRef.current?.focus();
+        focusMessageEditor();
         document.execCommand("insertText",false,`${text} `);
         syncEditor();
       }else{
@@ -443,7 +478,7 @@ export function Composer({
   }
 
   function format(command: string, value?: string) {
-    editorRef.current?.focus();
+    focusMessageEditor();
     document.execCommand(command, false, value);
     syncEditor();
   }
@@ -838,7 +873,7 @@ export function Composer({
           </label>
           <label className="recipient-field">
             <span>Para</span>
-            <input autoFocus value={draft.to} onFocus={()=>setRecipientSuggestionsOpen(true)} onChange={(event) => {setDraft((current) => ({ ...current, to: event.target.value }));setRecipientSuggestionsOpen(true);}} placeholder="destinatario@dominio.com" autoComplete="off" />
+            <input value={draft.to} onFocus={()=>setRecipientSuggestionsOpen(true)} onChange={(event) => {setDraft((current) => ({ ...current, to: event.target.value }));setRecipientSuggestionsOpen(true);}} placeholder="destinatario@dominio.com" autoComplete="off" />
             {recipientSuggestionsOpen&&recipientSuggestions.length>0&&<div className="recipient-suggestions" role="listbox">
               {recipientSuggestions.map((item)=><button type="button" key={item.email} onMouseDown={(event)=>event.preventDefault()} onClick={()=>chooseRecipient(item.email)}>
                 <span className="avatar">{item.name[0]?.toUpperCase()||"@"}</span>
@@ -896,6 +931,9 @@ export function Composer({
             aria-multiline="true"
             data-placeholder="Escreva sua mensagem..."
             onInput={syncEditor}
+            onBlur={rememberEditorSelection}
+            onMouseUp={rememberEditorSelection}
+            onKeyUp={rememberEditorSelection}
           />
 
 

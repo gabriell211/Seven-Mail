@@ -21,7 +21,7 @@ export function SignatureEditor({initialHtml,initialText,onChange}:{initialHtml:
     try{
       if(!["image/png","image/jpeg","image/gif"].includes(file.type)||file.size>MAX_SIGNATURE_IMAGE_BYTES)throw new Error("Escolha PNG, JPEG ou GIF de até 512 KB.");
       const url=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error("Não foi possível ler a imagem."));reader.readAsDataURL(file);});
-      const img=document.createElement("img");img.src=url;img.alt=file.name;img.style.maxWidth="100%";img.style.height="auto";img.width=180;insert(img.outerHTML);
+      const img=document.createElement("img");img.src=url;img.alt=file.name;img.style.maxWidth="100%";img.style.height="auto";insert(img.outerHTML);
     }catch(error){setNotice(String(error));}
   }
   async function importHtml(file:File){try{if(file.size>MAX_SIGNATURE_HTML)throw new Error("Arquivo HTML muito grande.");insert(await file.text());}catch(error){setNotice(String(error));}}

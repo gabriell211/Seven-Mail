@@ -204,7 +204,7 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .composer-content{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
 .composer-content>*{min-width:0;flex-shrink:0}
 .composer-content>.editor{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:140px;flex:1 1 140px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
-.composer-content>.rich-editor{white-space:normal}
+.composer-content>.rich-editor{white-space:normal;font-size:14px;line-height:1.5}
 .composer-content>.rich-editor img{max-width:100%;height:auto}
 .composer-content>.rich-editor pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
 .composer-content .schedule-row{flex-wrap:wrap}
