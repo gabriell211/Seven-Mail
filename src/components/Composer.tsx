@@ -410,10 +410,10 @@ export function Composer({
     const editor=editorRef.current;
     if(!editor)return;
     const selection=window.getSelection();
-    const range=editorSelection.current;
-    const hasSelection=Boolean(selection?.rangeCount&&editor.contains(selection.getRangeAt(0).commonAncestorContainer));
+    const range=selection?.rangeCount&&editor.contains(selection.getRangeAt(0).commonAncestorContainer)
+      ? selection.getRangeAt(0).cloneRange()
+      : editorSelection.current;
     editor.focus();
-    if(hasSelection)return;
     if(selection&&range&&editor.contains(range.commonAncestorContainer)){
       selection.removeAllRanges();
       selection.addRange(range);
@@ -428,7 +428,7 @@ export function Composer({
     rememberEditorSelection();
     setDraft((current) => ({
       ...current,
-      bodyText: composedPlainText(editor.innerHTML),
+      bodyText: editor.innerText,
       bodyHtml: editor.innerHTML,
     }));
   }
