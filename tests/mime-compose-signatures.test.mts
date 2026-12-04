@@ -26,3 +26,14 @@ test("IMAP and POP3 use one attachment classification and send inline images sep
  assert.ok(providers.includes("for part in inline_parts { related = related.singlepart(part); }"));
  assert.ok(providers.includes("for part in file_parts { mixed = mixed.singlepart(part); }"));
 });
+
+test("compose initializes the caret above signatures and preserves the editor selection",()=>{
+ const composer=read("src/components/Composer.tsx"),signature=read("src/lib/signatures.ts"),editor=read("src/components/SignatureEditor.tsx");
+ assert.match(composer,/useLayoutEffect\(\(\) => \{[\s\S]*?editor\.focus\(\);\s*placeComposeCaret\(editor\)/);
+ assert.ok(composer.includes("prepareComposeHtml(initialDraft.bodyHtml||plainTextToHtml(initialDraft.bodyText))"));
+ assert.ok(composer.includes("prepareComposeHtml(managedSignatureHtml(signature))"));
+ assert.ok(composer.includes("onBlur={rememberEditorSelection}"));
+ assert.ok(signature.includes('lines.innerHTML="<div><br></div><div><br></div>"'));
+ assert.ok(signature.includes("return prepareComposeHtml(template.innerHTML)"));
+ assert.doesNotMatch(editor,/img\.width=180/);
+});

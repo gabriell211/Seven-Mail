@@ -53,6 +53,44 @@ export function managedSignatureHtml(signature?:Pick<SignatureItem,"bodyText"|"b
   return html?'<div data-seven-signature="true"><br>'+html+'</div>':"";
 }
 
+// Keep an editable message line ahead of a signature or quoted history.
+export function prepareComposeHtml(html:string):string {
+  const template=document.createElement("template");
+  template.innerHTML=html;
+  const boundary=Array.from(template.content.children).find(node=>node.matches("[data-seven-signature],[data-seven-quote]"));
+  if(!boundary)return html;
+  const preceding:Node[]=[];
+  for(let node=template.content.firstChild;node&&node!==boundary;node=node.nextSibling)preceding.push(node);
+  const blank=preceding.every(node=>node.nodeType===Node.TEXT_NODE
+    ? !(node.textContent??"").trim()
+    : node instanceof HTMLElement&&["DIV","P","BR"].includes(node.tagName)
+      && !node.textContent?.trim()&&Array.from(node.children).every(child=>child.tagName==="BR"));
+  if(blank){
+    preceding.forEach(node=>node.parentNode?.removeChild(node));
+    const lines=document.createElement("template");
+    lines.innerHTML="<div><br></div><div><br></div>";
+    template.content.insertBefore(lines.content,boundary);
+  }
+  return template.innerHTML;
+}
+
+export function placeComposeCaret(editor:HTMLElement):void {
+  const selection=editor.ownerDocument.getSelection();
+  if(!selection)return;
+  const range=editor.ownerDocument.createRange();
+  const first=editor.firstChild;
+  if(first instanceof HTMLElement&&first.matches("div,p")&&!first.matches("[data-seven-signature],[data-seven-quote]")){
+    range.setStart(first,0);
+  }else if(first?.nodeType===Node.TEXT_NODE){
+    range.setStart(first,0);
+  }else{
+    range.setStart(editor,0);
+  }
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 export function replaceManagedSignature(html:string,signature?:Pick<SignatureItem,"bodyText"|"bodyHtml">):string{
   const template=document.createElement("template");
   template.innerHTML=html;
@@ -62,7 +100,7 @@ export function replaceManagedSignature(html:string,signature?:Pick<SignatureIte
   const quote=template.content.querySelector("[data-seven-quote]");
   if(quote)quote.parentNode?.insertBefore(block.content,quote);
   else template.content.append(block.content);
-  return template.innerHTML;
+  return prepareComposeHtml(template.innerHTML);
 }
 
 export function composedPlainText(html:string):string{
