@@ -16,7 +16,7 @@ import { PersistentCalendarView, PersistentNotesView, PersistentPeopleView, Pers
 import { CloudPanel } from "./components/CloudPanel";
 import { AccountsPanel } from "./components/AccountsPanel";
 import { SignaturesPanel } from "./components/SignaturesPanel";
-import { defaultSignature,signatureHtml,signatureTextHtml } from "./lib/signatures";
+import { defaultSignature,managedSignatureHtml,signatureTextHtml } from "./lib/signatures";
 import { SmimePanel } from "./components/SmimePanel";
 import { CorporatePoliciesPanel } from "./components/CorporatePoliciesPanel";
 import { MessageDetailsModal, SenderPoliciesPanel } from "./components/AdvancedMailPanels";
@@ -2081,7 +2081,7 @@ function UnlockedApp() {
         ? (/^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject || "(sem assunto)"}`)
         : (/^(enc|fw|fwd):/i.test(message.subject) ? message.subject : `Enc: ${message.subject || "(sem assunto)"}`),
       bodyText: `${signatureText ? `\n\n${signatureText}` : ""}\n\nEm ${new Date(message.receivedAt).toLocaleString()}, ${message.from.name || message.from.email} escreveu:\n${quoted}`,
-      bodyHtml: `<br><br>${signatureHtml(signature)}<br><br>${signatureTextHtml(`Em ${new Date(message.receivedAt).toLocaleString()}, ${message.from.name||message.from.email} escreveu:\n${quoted}`)}`,
+      bodyHtml: `<div><br></div>${managedSignatureHtml(signature)}<div data-seven-quote="true"><br>${signatureTextHtml(`Em ${new Date(message.receivedAt).toLocaleString()}, ${message.from.name||message.from.email} escreveu:\n${quoted}`)}</div>`,
       mode: "rich",
       attachments: [],
     };
@@ -2103,7 +2103,7 @@ function UnlockedApp() {
         bcc:"",
         subject:/^(enc|fw|fwd):/i.test(message.subject)?message.subject:`Enc: ${message.subject||"(sem assunto)"}`,
         bodyText:signature?.bodyText.trim()??"",
-        bodyHtml:signatureHtml(signature),
+        bodyHtml:`<div><br></div>${managedSignatureHtml(signature)}`,
         mode:"rich",
         attachments:[attachment],
       };
@@ -2132,7 +2132,7 @@ function UnlockedApp() {
       bcc:"",
       subject:"",
       bodyText:signature?.bodyText.trim()??"",
-      bodyHtml:signatureHtml(signature),
+      bodyHtml:`<div><br></div>${managedSignatureHtml(signature)}`,
       mode:"rich",
       attachments,
     };

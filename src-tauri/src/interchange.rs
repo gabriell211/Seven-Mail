@@ -202,15 +202,12 @@ pub fn import_eml(paths: &AppPaths, account: &AccountProfile, path: &str) -> Res
         .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     let body_text = parsed.body_text(0).map(|value| value.into_owned());
-    let body_html = parsed.body_html(0).map(|value| value.into_owned());
+    let body_html = body_html_with_inline_images(&parsed);
     let preview = parsed
         .body_preview(180)
         .map(|value| value.into_owned())
         .unwrap_or_default();
-    let attachment_names = (0..parsed.attachment_count())
-        .filter_map(|index| parsed.attachment(index as u32))
-        .map(|part| part.attachment_name().unwrap_or("anexo").to_string())
-        .collect::<Vec<_>>();
+    let attachment_names = visible_attachment_names(&parsed);
 
     let message = MailMessage {
         id: format!("{}-import-{}", account.id, uuid::Uuid::new_v4()),
@@ -228,7 +225,7 @@ pub fn import_eml(paths: &AppPaths, account: &AccountProfile, path: &str) -> Res
         is_read: false,
         is_flagged: false,
         is_pinned: false,
-        has_attachments: parsed.attachment_count() > 0,
+        has_attachments: !attachment_names.is_empty(),
         body_html,
         body_text,
         categories: vec!["Importado".to_string()],
@@ -248,6 +245,56 @@ pub fn import_eml(paths: &AppPaths, account: &AccountProfile, path: &str) -> Res
     Ok(message)
 }
 
+
+// Content-ID alone is not an attachment disposition. Only referenced raster
+// images belonging to the HTML body are inline; explicit attachments win.
+fn cid_image_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)\bsrc\s*=\s*["']cid:([^"']+)["']"#).expect("CID source pattern"));
+    &PATTERN
+}
+fn cid_key(value: &str) -> String {
+    value.trim().trim_matches(['<','>']).to_ascii_lowercase()
+}
+fn inline_body_image(part: &mail_parser::MessagePart<'_>, html: &str) -> bool {
+    if part.content_disposition().is_some_and(|d| d.is_attachment()) { return false; }
+    if !part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image")) { return false; }
+    let Some(id) = part.content_id() else { return false; };
+    let id = cid_key(id);
+    !id.is_empty() && cid_image_pattern().captures_iter(html).any(|c| cid_key(&c[1]) == id)
+}
+
+pub(crate) fn visible_attachment_names(parsed: &mail_parser::Message<'_>) -> Vec<String> {
+    let html = parsed.body_html(0).unwrap_or_default();
+    (0..parsed.attachment_count()).filter_map(|i| parsed.attachment(i as u32))
+        .filter(|part| !inline_body_image(part, &html))
+        .map(|part| part.attachment_name().unwrap_or("anexo").to_owned()).collect()
+}
+
+// Embed only bounded raster images from the original MIME, not remote URLs.
+// The existing HTML sanitizer still applies when the message is displayed.
+pub(crate) fn body_html_with_inline_images(parsed: &mail_parser::Message<'_>) -> Option<String> {
+    let html = parsed.body_html(0)?;
+    let mut images = std::collections::HashMap::new();
+    let mut total = 0usize;
+    for index in 0..parsed.attachment_count() {
+        let Some(part) = parsed.attachment(index as u32) else { continue; };
+        if !inline_body_image(part, &html) { continue; }
+        let bytes = part.contents();
+        if bytes.len() > 512 * 1024 || total.saturating_add(bytes.len()) > 2 * 1024 * 1024 { continue; }
+        let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { "image/png" }
+            else if bytes.starts_with(&[0xff,0xd8,0xff]) { "image/jpeg" }
+            else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { "image/gif" }
+            else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") { "image/webp" }
+            else { continue; };
+        if let Some(id) = part.content_id() {
+            images.insert(cid_key(id),format!("data:{mime};base64,{}",BASE64.encode(bytes)));
+            total += bytes.len();
+        }
+    }
+    Some(cid_image_pattern().replace_all(&html, |caps: &regex::Captures<'_>| {
+        images.get(&cid_key(&caps[1])).map(|url| format!("src=\"{url}\"")).unwrap_or_else(|| caps[0].to_owned())
+    }).into_owned())
+}
 
 fn attachment_mime(name: &str) -> String {
     let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
@@ -323,7 +370,7 @@ pub fn list_message_attachments(
             name: name.clone(),
             size: part.len() as u64,
             mime: attachment_mime(&name),
-            inline: part.content_id().is_some(),
+            inline: inline_body_image(part, &parsed.body_html(0).unwrap_or_default()),
         });
     }
     Ok(attachments)
@@ -723,8 +770,10 @@ pub fn stage_message_attachments(
     }
     // Validate the complete batch before creating any staged files.
     let mut total = 0usize;
+    let html = parsed.body_html(0).unwrap_or_default();
     for index in 0..parsed.attachment_count() {
         let Some(part) = parsed.attachment(index as u32) else { continue; };
+        if inline_body_image(part, &html) { continue; }
         total = total.saturating_add(part.contents().len());
         if part.contents().len() > 64 * 1024 * 1024 || total > 100 * 1024 * 1024 {
             return Err("Anexos excedem o limite de 64 MB por arquivo ou 100 MB no total.".into());
@@ -734,6 +783,7 @@ pub fn stage_message_attachments(
     let mut output: Vec<crate::models::QueuedAttachment> = Vec::new();
     for index in 0..parsed.attachment_count() {
         let Some(part) = parsed.attachment(index as u32) else { continue; };
+        if inline_body_image(part, &html) { continue; }
         let name = safe_attachment_name(part.attachment_name().unwrap_or("anexo"), index);
         let staged_name = format!("{}-{index:03}-{name}", uuid::Uuid::new_v4());
         let path = directory.join(staged_name);
@@ -805,9 +855,11 @@ pub fn save_all_message_attachments(
     let directory = Path::new(directory);
     fs::create_dir_all(directory).map_err(|error| format!("Não foi possível preparar a pasta: {error}"))?;
 
+    let html = parsed.body_html(0).unwrap_or_default();
     let mut saved = 0usize;
     for index in 0..parsed.attachment_count() {
         let Some(part) = parsed.attachment(index as u32) else { continue; };
+        if inline_body_image(part, &html) { continue; }
         let name = safe_attachment_name(part.attachment_name().unwrap_or("anexo"), index);
         export_unique_attachment(directory, &name, part.contents())
             .map_err(|error| format!("Não foi possível salvar o anexo {name}: {error}"))?;
@@ -1910,5 +1962,53 @@ mod pst_interop_tests {
         assert_eq!(pst_integer(Some(&PropertyValue::Integer32(2))), Some(2));
         assert_eq!(pst_integer(None), None);
         assert_eq!(pst_integer(Some(&PropertyValue::Boolean(true))), None);
+    }
+}
+
+
+#[cfg(test)]
+mod mime_attachment_regression {
+    use super::*;
+
+    #[test]
+    fn separates_signature_cid_from_explicit_and_unreferenced_attachments() {
+        let raw = concat!(
+            "From: sender@example.test\r\nTo: reader@example.test\r\nSubject: MIME fixture\r\n",
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n",
+            "--outer\r\nContent-Type: multipart/related; boundary=inner\r\n\r\n",
+            "--inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
+            "<p>Mensagem</p><img src=\"cid:logo@example.test\"><img src=\"cid:file@example.test\">\r\n",
+            "--inner\r\nContent-Type: image/png; name=logo.png\r\nContent-Disposition: inline\r\n",
+            "Content-ID: <logo@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n",
+            "--inner--\r\n",
+            "--outer\r\nContent-Type: application/pdf; name=report.pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n",
+            "Content-ID: <file@example.test>\r\n\r\n%PDF-1.4\r\n",
+            "--outer\r\nContent-Type: image/jpeg; name=photo.jpg\r\nContent-Disposition: attachment; filename=photo.jpg\r\n",
+            "Content-ID: <photo@example.test>\r\n\r\nphoto\r\n--outer--\r\n"
+        );
+        let parsed=MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let names=visible_attachment_names(&parsed);
+        assert!(!names.iter().any(|name|name=="logo.png"));
+        assert!(names.iter().any(|name|name=="report.pdf"));
+        assert!(names.iter().any(|name|name=="photo.jpg"));
+        let html=body_html_with_inline_images(&parsed).unwrap();
+        assert!(html.contains("data:image/png;base64,iVBORw0KGgo="));
+        assert!(html.contains("cid:file@example.test"));
+    }
+
+    #[test]
+    fn body_only_and_inline_signature_only_are_not_files() {
+        let raw=b"From: sender@example.test\r\nSubject: Normal\r\nContent-Type: text/plain\r\n\r\ntexto";
+        let parsed=MessageParser::default().parse(raw).unwrap();
+        assert!(visible_attachment_names(&parsed).is_empty());
+        let raw=concat!("From: sender@example.test\r\nMIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=b\r\n\r\n",
+            "--b\r\nContent-Type: text/html\r\n\r\n<img src='cid:logo'>\r\n",
+            "--b\r\nContent-Type: image/png\r\nContent-ID: <logo>\r\n",
+            "Content-Disposition: inline; filename=logo.png\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n");
+        let parsed=MessageParser::default().parse(raw.as_bytes()).unwrap();
+        assert!(visible_attachment_names(&parsed).is_empty());
+        assert!(body_html_with_inline_images(&parsed).unwrap().contains("data:image/png;base64,"));
     }
 }

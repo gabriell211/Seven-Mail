@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Icon } from "../icons";
 import { bridge } from "../lib/bridge";
-import { defaultSignature,signatureHtml } from "../lib/signatures";
+import { defaultSignature,managedSignatureHtml,replaceManagedSignature,composedPlainText } from "../lib/signatures";
 import type { AccountProfile, AppSettings, ContactItem, ContentBlockItem, MailTemplateItem, QueuedAttachment, SignatureItem, WorkspaceDocument } from "../types";
 
 interface SpeechRecognitionLike {
@@ -165,7 +165,7 @@ export function Composer({
   onQueued: (info: QueuedSendInfo) => void;
 }) {
   const [draft, setDraft] = useState<ComposeDraft>(() => {
-    if (initialDraft) return { ...initialDraft };
+    if (initialDraft) return {...initialDraft,mode:"rich",bodyHtml:initialDraft.bodyHtml||plainTextToHtml(initialDraft.bodyText)};
 
     const accountId = initialAccountId ?? accounts.find((account) => account.isDefault)?.id ?? accounts[0]?.id ?? "";
     const signature = defaultSignature(signatures,accountId);
@@ -180,7 +180,7 @@ export function Composer({
       bcc: "",
       subject: "",
       bodyText: signatureText ? `\n\n${signatureText}` : "",
-      bodyHtml: signature ? `<br><br>${signatureHtml(signature)}` : "",
+      bodyHtml: signature ? `<div><br></div>${managedSignatureHtml(signature)}` : "",
       mode: "rich",
       priority: "normal",
       requestReadReceipt: false,
@@ -449,20 +449,11 @@ export function Composer({
   }
 
   function insertSignature(signatureId: string) {
-    const signature = accountSignatures.find((item) => item.id === signatureId);
-    if (!signature || (!signature.bodyText.trim()&&!signature.bodyHtml.trim())) return;
-
-    const signatureText = signature.bodyText.trim();
-    setDraft((current) => {
-      const textSeparator = current.bodyText.trim() ? "\n\n" : "";
-      const htmlSeparator = current.bodyHtml.trim() ? "<br><br>" : "";
-      return {
-        ...current,
-        bodyText: `${current.bodyText.trimEnd()}${textSeparator}${signatureText}`,
-        bodyHtml: current.mode === "rich"
-          ? `${current.bodyHtml}${htmlSeparator}${signatureHtml(signature)}`
-          : "",
-      };
+    const signature=accountSignatures.find(item=>item.id===signatureId);
+    if(!signature)return;
+    setDraft(current=>{
+      const html=replaceManagedSignature(current.bodyHtml||plainTextToHtml(current.bodyText),signature);
+      return {...current,bodyHtml:html,bodyText:composedPlainText(html),mode:"rich"};
     });
   }
 
@@ -577,8 +568,8 @@ export function Composer({
       ...current,
       subject:template.subject,
       bodyText:template.bodyText,
-      bodyHtml:template.bodyHtml,
-      mode:template.bodyHtml.trim()?"rich":"plain",
+      bodyHtml:template.bodyHtml||plainTextToHtml(template.bodyText),
+      mode:"rich",
     }));
   }
 
@@ -719,7 +710,7 @@ export function Composer({
     const mentionsAttachment = /\b(anex(?:o|os|ei|ado|ados|ar)|attach(?:ed|ment|ments)?)\b/i.test(
       `${draft.subject} ${draft.bodyText}`,
     );
-    if (mentionsAttachment && draft.attachments.length === 0 && !window.confirm("A mensagem menciona anexo, mas nenhum arquivo foi adicionado. Enviar mesmo assim?")) {
+    if (mentionsAttachment && !draft.attachments.some(attachment=>!attachment.inline) && !window.confirm("A mensagem menciona anexo, mas nenhum arquivo foi adicionado. Enviar mesmo assim?")) {
       return;
     }
 
@@ -771,7 +762,7 @@ export function Composer({
           subject: draft.subject,
           bodyText,
           bodyHtml,
-          attachments: draft.attachments,
+          attachments: draft.attachments.filter(attachment=>!attachment.inline||(attachment.contentId&&bodyHtml.includes(`cid:${attachment.contentId}`))),
           priority: draft.priority ?? "normal",
           requestReadReceipt: Boolean(draft.requestReadReceipt),
           requestDeliveryReceipt: Boolean(draft.requestDeliveryReceipt),
@@ -830,15 +821,11 @@ export function Composer({
                 onChange={(event) => {
                   const next=accounts.find((item)=>item.id===event.target.value);
                   if(!next)return;
-                  const previous=defaultSignature(signatures,draft.accountId);
-                  const previousHtml=signatureHtml(previous);
-                  const previousText=previous?.bodyText.trim()??"";
-                  const nextSignature=defaultSignature(signatures,next.id);
-                  const onlySignature=draft.bodyText.trim()===previousText&&(!draft.bodyHtml.trim()||draft.bodyHtml===`<br><br>${previousHtml}`||draft.bodyHtml===previousHtml);
-                  if(!onlySignature&&!window.confirm("Trocar a conta remetente? Revise a assinatura e o conteúdo antes de enviar."))return;
-                  setDraft(current=>onlySignature
-                    ? {...current,accountId:next.id,fromAddress:next.email,bodyText:nextSignature?.bodyText??"",bodyHtml:current.mode==="rich"?signatureHtml(nextSignature):""}
-                    : {...current,accountId:next.id,fromAddress:next.email});
+                  const nextSignature=defaultSignature(signatures,next.id,draft.bodyHtml.includes("data-seven-quote"));
+                  setDraft(current=>{
+                    const html=replaceManagedSignature(current.bodyHtml||plainTextToHtml(current.bodyText),nextSignature);
+                    return {...current,accountId:next.id,fromAddress:next.email,bodyHtml:html,bodyText:composedPlainText(html),mode:"rich"};
+                  });
                 }}
                 disabled={accounts.length === 0}
               >
@@ -873,12 +860,6 @@ export function Composer({
         </div>
 
         <div className="format-bar composer-toolbar">
-          <div className="format-group">
-            <button type="button" className={draft.mode === "rich" ? "active" : ""} onClick={() => setDraft((current) => ({ ...current, mode: "rich" }))}>HTML</button>
-            <button type="button" className={draft.mode === "plain" ? "active" : ""} onClick={() => setDraft((current) => ({ ...current, mode: "plain", bodyHtml: "" }))}>Texto</button>
-          </div>
-          {draft.mode === "rich" && <>
-            <span className="toolbar-separator" />
             <button type="button" aria-label="Negrito" onClick={() => format("bold")}><b>B</b></button>
             <button type="button" aria-label="Itálico" onClick={() => format("italic")}><i>I</i></button>
             <button type="button" aria-label="Sublinhado" onClick={() => format("underline")}><u>U</u></button>
@@ -898,10 +879,9 @@ export function Composer({
             <button type="button" onClick={insertEmoji}>Emoji</button>
             <button type="button" onClick={insertMention}>@ Menção</button>
             <button type="button" onClick={() => format("removeFormat")}>Limpar</button>
-          </>}
         </div>
 
-        {draft.mode === "rich" ? (
+        
           <div
             ref={editorRef}
             className="editor rich-editor"
@@ -917,23 +897,7 @@ export function Composer({
             data-placeholder="Escreva sua mensagem..."
             onInput={syncEditor}
           />
-        ) : (
-          <textarea
-            className="editor"
-            aria-label="Corpo da mensagem"
-            spellCheck
-            lang={settings.composeLanguage??"pt-BR"}
-            autoCorrect={settings.autoCorrectEnabled?"on":"off"}
-            autoCapitalize={settings.autoCapitalizeEnabled?"sentences":"off"}
-            value={draft.bodyText}
-            onChange={(event) => {
-              const raw=event.target.value;
-              const assisted=/[\s.!?,;:]$/.test(raw)?applyTypingAssists(raw,settings):raw;
-              setDraft((current) => ({ ...current, bodyText: assisted, bodyHtml: "" }));
-            }}
-            placeholder="Escreva sua mensagem..."
-          />
-        )}
+
 
         {linkPreview&&<div className="composer-link-preview"><span className="link-preview-glyph">↗</span><div><b>{linkPreview.host}</b><small>{linkPreview.path||"/"}</small><code>{linkPreview.href}</code></div></div>}
 
@@ -942,14 +906,15 @@ export function Composer({
             {draft.attachments.map((attachment, index) => (
               <div className="attachment-chip" key={`${attachment.path}-${index}`}>
                 <Icon name="paperclip" size={15} />
-                <span><b>{attachment.name}</b><small>{humanSize(attachment.size)}{attachment.inline?" · inline":""}</small></span>
+                <span><b>{attachment.name}</b><small>{humanSize(attachment.size)}{attachment.inline?" · imagem no corpo":""}</small></span>
                 <button
                   className="icon-button"
                   aria-label={`Remover ${attachment.name}`}
-                  onClick={() => setDraft((current) => ({
-                    ...current,
-                    attachments: current.attachments.filter((_, itemIndex) => itemIndex !== index),
-                  }))}
+                  onClick={() => setDraft((current) => {
+                    const html=document.createElement("template");html.innerHTML=current.bodyHtml;
+                    if(attachment.inline&&attachment.contentId)html.content.querySelectorAll("img").forEach(image=>{if(image.getAttribute("src")===`cid:${attachment.contentId}`)image.remove();});
+                    return {...current,bodyHtml:html.innerHTML,bodyText:composedPlainText(html.innerHTML),attachments:current.attachments.filter((_,itemIndex)=>itemIndex!==index)};
+                  })}
                 >
                   <Icon name="x" size={13} />
                 </button>
