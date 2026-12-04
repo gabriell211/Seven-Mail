@@ -11,7 +11,7 @@ use async_std::{
     net::TcpStream,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::MessageParser;
 use std::{collections::{HashMap, HashSet}, hash::{Hash, Hasher}, sync::{LazyLock, Mutex}, time::Duration};
 
 type PopStream = BufReader<TlsStream<TcpStream>>;
@@ -312,11 +312,8 @@ fn parse_message(account: &AccountProfile, uid: &str, raw: &[u8]) -> Result<Mail
         .unwrap_or_default();
 
     let body_text = parsed.body_text(0).map(|value| value.into_owned());
-    let body_html = parsed.body_html(0).map(|value| value.into_owned());
-    let attachment_names = (0..parsed.attachment_count())
-        .filter_map(|index| parsed.attachment(index as u32))
-        .map(|part| part.attachment_name().unwrap_or("anexo").to_string())
-        .collect::<Vec<_>>();
+    let body_html = crate::interchange::body_html_with_inline_images(&parsed);
+    let attachment_names = crate::interchange::visible_attachment_names(&parsed);
 
     Ok(MailMessage {
         id: message_id(&account.id, uid),
@@ -334,7 +331,7 @@ fn parse_message(account: &AccountProfile, uid: &str, raw: &[u8]) -> Result<Mail
         is_read: false,
         is_flagged: false,
         is_pinned: false,
-        has_attachments: parsed.attachment_count() > 0,
+        has_attachments: !attachment_names.is_empty(),
         body_html,
         body_text,
         categories: Vec::new(),

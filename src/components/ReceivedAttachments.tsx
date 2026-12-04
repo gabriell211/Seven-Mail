@@ -18,7 +18,6 @@ function humanSize(bytes: number): string {
 export function ReceivedAttachments({ message, canCopy }: { message: MailMessage; canCopy: boolean }) {
   const { accountId, id } = message;
   const [items, setItems] = useState<MailAttachmentInfo[] | null>(null);
-  const [hasInline, setHasInline] = useState(false);
   const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
   const [preview, setPreview] = useState<MailAttachmentPreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -43,7 +42,6 @@ export function ReceivedAttachments({ message, canCopy }: { message: MailMessage
         const all = await bridge.listMessageAttachments(accountId, id);
         const files = all.filter(item => !item.inline);
         if (disposed) return;
-        setHasInline(all.some(item => item.inline));
         setItems(files);
         // Only bounded, locally received raster attachments; never fetch remote images.
         for (const item of files.filter(file => rasterMime.test(file.mime) && file.size <= 512 * 1024).slice(0, 8)) {
@@ -99,14 +97,13 @@ export function ReceivedAttachments({ message, canCopy }: { message: MailMessage
   }
 
   async function saveAll() {
-    if (!canCopy || saveBusy || !items?.length || hasInline) return;
+    if (!canCopy || saveBusy || !items?.length) return;
     setSaveBusy(true);
     setError("");
     try {
       const directory = await open({ directory: true, multiple: false });
       if (typeof directory !== "string") return;
-      // Use the native bulk export only when no inline parts are being hidden.
-      // Otherwise let the user explicitly choose each visible attachment.
+      // Native bulk export excludes referenced inline images.
       await bridge.saveAllMessageAttachments(accountId, id, directory);
     } catch (reason) {
       if (alive.current) setError(errorText(reason));
@@ -115,6 +112,7 @@ export function ReceivedAttachments({ message, canCopy }: { message: MailMessage
     }
   }
 
+  if(items?.length===0&&!error)return null;
   return <section className="received-attachments" aria-label="Anexos recebidos">
     {items === null && !error && <small role="status">Carregando anexos...</small>}
     {error && <div className="form-error" role="alert">{error}{items === null && <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</button>}</div>}
@@ -131,7 +129,7 @@ export function ReceivedAttachments({ message, canCopy }: { message: MailMessage
           <CommandMenu label={`Opções de ${item.name}`} className="received-attachment-menu" triggerIcon="chevron">
             <button type="button" onClick={() => void previewOne(item)}><Icon name="expand" size={15}/> Visualizar</button>
             <button type="button" disabled={!canCopy || saveBusy} onClick={() => void saveOne(item)}><Icon name="download" size={15}/> Baixar / salvar como</button>
-            {items.length > 1 && !hasInline && <button type="button" disabled={!canCopy || saveBusy} onClick={() => void saveAll()}><Icon name="download" size={15}/> Baixar todos</button>}
+            {items.length > 1 && <button type="button" disabled={!canCopy || saveBusy} onClick={() => void saveAll()}><Icon name="download" size={15}/> Baixar todos</button>}
           </CommandMenu>
         </article>)}
       </div>

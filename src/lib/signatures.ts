@@ -45,3 +45,35 @@ export function signatureHtml(signature?:Pick<SignatureItem,"bodyText"|"bodyHtml
 export function defaultSignature(items:readonly SignatureItem[],accountId:string,reply=false):SignatureItem|undefined{
   return items.find(item=>item.accountId===accountId&&(reply?(item.isReplyDefault??item.isDefault):item.isDefault));
 }
+
+
+// Managed signatures are placed between the user's message and quoted history.
+export function managedSignatureHtml(signature?:Pick<SignatureItem,"bodyText"|"bodyHtml">):string{
+  const html=signatureHtml(signature);
+  return html?'<div data-seven-signature="true"><br>'+html+'</div>':"";
+}
+
+export function replaceManagedSignature(html:string,signature?:Pick<SignatureItem,"bodyText"|"bodyHtml">):string{
+  const template=document.createElement("template");
+  template.innerHTML=html;
+  template.content.querySelectorAll("[data-seven-signature]").forEach(node=>node.remove());
+  const block=document.createElement("template");
+  block.innerHTML=managedSignatureHtml(signature);
+  const quote=template.content.querySelector("[data-seven-quote]");
+  if(quote)quote.parentNode?.insertBefore(block.content,quote);
+  else template.content.append(block.content);
+  return template.innerHTML;
+}
+
+export function composedPlainText(html:string):string{
+  const template=document.createElement("template");template.innerHTML=html;
+  const blockTags=new Set(["DIV","P","BR","LI","TR","BLOCKQUOTE","HR"]);
+  function walk(node:Node):string{
+    if(node.nodeType===Node.TEXT_NODE)return node.textContent??"";
+    if(!(node instanceof Element))return Array.from(node.childNodes).map(walk).join("");
+    if(node.tagName==="BR")return "\n";
+    const text=Array.from(node.childNodes).map(walk).join("");
+    return blockTags.has(node.tagName)?text+"\n":text;
+  }
+  return walk(template.content).replace(/\n{3,}/g,"\n\n").trimEnd();
+}
