@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($IdentityName -notmatch '^[A-Za-z0-9.-]{3,50}$') { throw 'Invalid package identity name.' }
 if ($Publisher -notmatch '^CN=' -or [string]::IsNullOrWhiteSpace($PublisherDisplayName)) { throw 'Use exact Partner Center publisher values.' }
-if (-not $TestOnly -and ($IdentityName -eq 'SevenMail.CI' -or $Publisher -eq 'CN=SevenMail.CI')) { throw 'QA identity cannot be submitted.' }
+if (-not $TestOnly -and ($IdentityName -cne 'SevenDesk.SevenMail' -or $Publisher -cne 'CN=6B8DFB35-F87D-48B5-9C8E-BFC04CE93A20' -or $PublisherDisplayName -cne 'Seven Desk')) { throw 'Package identity must match Seven Mail in Partner Center.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $config = Get-Content (Join-Path $root 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
 $version = [string]$config.version

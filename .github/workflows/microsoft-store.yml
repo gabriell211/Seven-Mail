@@ -14,19 +14,6 @@ on:
       - 'src/**'
       - 'package*.json'
   workflow_dispatch:
-    inputs:
-      identity_name:
-        description: 'Package/Identity/Name (Partner Center)'
-        required: true
-        type: string
-      publisher:
-        description: 'Package/Identity/Publisher (Partner Center)'
-        required: true
-        type: string
-      publisher_display_name:
-        description: 'Publisher display name (Partner Center)'
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
@@ -157,9 +144,9 @@ jobs:
       - name: Generate and verify MSIX
         shell: pwsh
         env:
-          STORE_IDENTITY: ${{ inputs.identity_name || vars.SEVEN_MAIL_STORE_IDENTITY_NAME }}
-          STORE_PUBLISHER: ${{ inputs.publisher || vars.SEVEN_MAIL_STORE_PUBLISHER }}
-          STORE_DISPLAY: ${{ inputs.publisher_display_name || vars.SEVEN_MAIL_STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_IDENTITY: 'SevenDesk.SevenMail'
+          STORE_PUBLISHER: 'CN=6B8DFB35-F87D-48B5-9C8E-BFC04CE93A20'
+          STORE_DISPLAY: 'Seven Desk'
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref }}
         run: |
