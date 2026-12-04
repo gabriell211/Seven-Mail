@@ -101,6 +101,9 @@ fn select_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
 }
 
 pub fn check() -> Result<UpdateInfo, String> {
+    if option_env!("SEVEN_MAIL_STORE_BUILD") == Some("1") {
+        return Err("As atualizações desta edição são gerenciadas pela Microsoft Store.".into());
+    }
     let current = env!("CARGO_PKG_VERSION").to_string();
     let release = client()?
         .get(LATEST_RELEASE_URL)

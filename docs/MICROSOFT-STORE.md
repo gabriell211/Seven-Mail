@@ -1,0 +1,18 @@
+# Microsoft Store — Seven Mail
+
+O workflow Microsoft Store MSIX é separado da release desktop. Os PRs geram um pacote QA com identidade de teste; não enviar esse pacote ao Partner Center.
+
+A identidade oficial foi fornecida pelo Partner Center:
+
+- Package/Identity/Name: SevenDesk.SevenMail
+- Package/Identity/Publisher: CN=6B8DFB35-F87D-48B5-9C8E-BFC04CE93A20
+- Publisher display name: Seven Desk
+- Store ID: 9NXQQ4V9GGHM
+- Página da Store: https://apps.microsoft.com/detail/9NXQQ4V9GGHM
+
+O workflow na main gera o MSIX de submissão automaticamente, sem credenciais nem parâmetros adicionais. Também pode ser executado manualmente na main. O MSIX e seu SHA-256 estarão nos artifacts. A Store assina o pacote após aceitação; instalação local exige assinatura de teste apropriada.
+
+Privacidade: https://seven-mail-legal.vercel.app/privacy.html
+Suporte: https://seven-mail-legal.vercel.app/support.html
+
+Pacote x64 desktop full trust para protocolos de e-mail, armazenamento local, credenciais do sistema e arquivos. Atualizador externo bloqueado na compilação Store. Pressupõe WebView2 instalado. Validar no Windows 10/11: primeiro início, WACK, protocolos, associações de arquivos, credenciais, envio/recebimento, notificações, autostart e atualização pela Store. Revisar a política de privacidade antes de submeter.
