@@ -165,16 +165,17 @@ jobs:
           releaseBody: |
             Seven Mail v__VERSION__
 
-            Novidades da v1.0.9:
-            - Configurações organizadas em 13 categorias, com pesquisa e navegação lateral.
-            - Personalização de cores com pré-visualização em tempo real, seis opções de cor, tonalidade personalizada, intensidade e brilho.
-            - Preferências de cor persistentes e aplicadas globalmente, preservando cores semânticas e logotipos.
-            - Adaptação nativa a resolução, DPI, área útil, redimensionamento e mudanças de monitor.
-            - Correções de seleção de mensagens, identidade do painel de leitura e ações rápidas.
-            - Filtros de mensagens consistentes e contagem de não lidas sincronizada com a lista.
-            - Compositor responsivo, com quebra de texto e ações de envio acessíveis.
+            Novidades da v1.1.0:
+            - Nova aba Sobre com informações do desenvolvedor, contato e Seven Desk.
+            - Barra superior mais limpa, com detalhes de sincronização disponíveis em Mais comandos.
+            - Melhorias na identificação de Spam, Lixeira, Arquivo e pastas IMAP e POP3.
+            - Exclusão e esvaziamento de pastas com proteção de mensagens e confirmação.
+            - Salvamento de rascunhos e preservação dos destinatários e anexos.
+            - Reconhecimento de anexos e imagens incorporadas no corpo da mensagem.
+            - Assinaturas posicionadas antes da mensagem citada e atualizadas ao trocar de conta.
+            - Editor visual único, sem modo de edição HTML.
 
-            CI e homologação automatizada são exigidos para a publicação. A conferência visual no aplicativo instalado permanece necessária; dados do monitor indisponíveis pela API são identificados como tais.
+            CI e homologação automatizada são exigidos para a publicação. A conferência com provedores reais e a validação visual no aplicativo instalado permanecem necessárias.
 
             Windows:
             - MSI
@@ -191,8 +192,8 @@ jobs:
           prerelease: false
           args: --bundles ${{ matrix.bundles }}
 
-  publish-v109:
-    name: Publish verified v1.0.9
+  publish-v110:
+    name: Publish verified v1.1.0
     needs: release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -209,8 +210,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="$(tr -d '\r\n' < .github/release-trigger)"
-          if [[ "$tag" != v1.0.9 ]]; then
-            echo "Automatic publication is scoped to the requested v1.0.9."
+          if [[ "$tag" != v1.1.0 ]]; then
+            echo "Automatic publication is scoped to the requested v1.1.0."
             exit 0
           fi
           version="$(jq -r .version src-tauri/tauri.conf.json)"
