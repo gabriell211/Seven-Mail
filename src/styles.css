@@ -208,6 +208,11 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .composer-editor-shell>.rich-editor{white-space:normal;font-size:14px;line-height:1.5}
 .composer-editor-shell>.rich-editor img{max-width:100%;height:auto}
 .composer-editor-shell>.rich-editor pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.composer-editor-shell.has-managed-footer{flex-direction:column;overflow:auto}
+.composer-editor-shell.has-managed-footer>.editor{flex:0 0 auto;min-height:42px;overflow:visible;padding-bottom:0}
+.composer-managed-footer{flex:none;min-width:0;padding:0 21px 19px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;user-select:text}
+.composer-managed-footer img{max-width:100%;height:auto}
+.composer-managed-footer a{color:var(--accent);text-decoration:underline}
 .composer-editor-placeholder{position:absolute;top:19px;left:21px;right:21px;font-size:14px;line-height:1.5;color:var(--muted);pointer-events:none;user-select:none}
 .composer-content .schedule-row{flex-wrap:wrap}
 .composer-content .schedule-row label{min-width:0;flex-wrap:wrap}
