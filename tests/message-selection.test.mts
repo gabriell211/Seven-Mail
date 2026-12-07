@@ -25,7 +25,7 @@ test("reading pane, list keys, native actions and focus consumption share identi
   assert.ok(app.includes("const selected = findSelectedMessage(messages,selectedId)"));
   assert.ok(app.includes("selectedId===key && selected===message"));
   assert.ok(app.includes("onConsumeMessageFocus(focusMessageId)"));
-  assert.ok(app.includes("messageKey(row.message)"));
+  assert.ok(app.includes("getKey={messageKey}"));
   assert.ok(app.includes("markReadRef.current(identity"));
   assert.ok(app.includes("selectionAfterAction(current,key,next)"));
 });
