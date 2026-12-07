@@ -27,11 +27,17 @@ test("draft close awaits the final save and prevents late autosave after discard
 });
 
 test("empty composer keeps a native editing position and isolates keyboard events",()=>{
-  assert.ok(composer.includes('const html=draft.bodyHtml||"<br>"'));
+  assert.ok(composer.includes('const html=messageHtml||"<br>"'));
   assert.ok(composer.includes('contentEditable={true}'));
   assert.ok(composer.includes('onKeyDown={(event)=>event.stopPropagation()}'));
   assert.ok(composer.includes('onCompositionEnd={syncEditor}'));
   assert.match(composer,/className="composer-editor-placeholder"[\s\S]*ref=\{editorRef\}/);
   assert.match(css,/\.composer-editor-placeholder\{[^}]*pointer-events:none/);
   assert.match(css,/\.composer-editor-shell\{[^}]*min-height:140px/);
+});
+
+test("the managed footer flows below the editable message without occupying the remaining viewport",()=>{
+  assert.match(composer,/ref=\{editorRef\}[\s\S]*?onKeyUp=\{rememberEditorSelection\}[\s\S]*?className="composer-managed-footer"/);
+  assert.match(css,/\.composer-editor-shell\.has-managed-footer\{[^}]*flex-direction:column[^}]*overflow:auto/);
+  assert.match(css,/\.composer-editor-shell\.has-managed-footer>\.editor\{[^}]*flex:0 0 auto/);
 });
