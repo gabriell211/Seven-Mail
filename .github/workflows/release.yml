@@ -165,15 +165,12 @@ jobs:
           releaseBody: |
             Seven Mail v__VERSION__
 
-            Novidades da v1.1.0:
-            - Nova aba Sobre com informações do desenvolvedor, contato e Seven Desk.
-            - Barra superior mais limpa, com detalhes de sincronização disponíveis em Mais comandos.
-            - Melhorias na identificação de Spam, Lixeira, Arquivo e pastas IMAP e POP3.
-            - Exclusão e esvaziamento de pastas com proteção de mensagens e confirmação.
-            - Salvamento de rascunhos e preservação dos destinatários e anexos.
-            - Reconhecimento de anexos e imagens incorporadas no corpo da mensagem.
-            - Assinaturas posicionadas antes da mensagem citada e atualizadas ao trocar de conta.
-            - Editor visual único, sem modo de edição HTML.
+            Novidades da v1.1.1:
+            - Correção da digitação e do posicionamento do cursor no editor visual.
+            - Assinatura automática acompanha o texto como rodapé, preservando formatação e imagens.
+            - Histórico de respostas permanece abaixo da assinatura.
+            - Lista de mensagens contínua, sem agrupamentos por data.
+            - Preservação da atividade de teclado para evitar bloqueio automático durante a composição.
 
             CI e homologação automatizada são exigidos para a publicação. A conferência com provedores reais e a validação visual no aplicativo instalado permanecem necessárias.
 
@@ -192,8 +189,8 @@ jobs:
           prerelease: false
           args: --bundles ${{ matrix.bundles }}
 
-  publish-v110:
-    name: Publish verified v1.1.0
+  publish-v111:
+    name: Publish verified v1.1.1
     needs: release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -210,8 +207,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="$(tr -d '\r\n' < .github/release-trigger)"
-          if [[ "$tag" != v1.1.0 ]]; then
-            echo "Automatic publication is scoped to the requested v1.1.0."
+          if [[ "$tag" != v1.1.1 ]]; then
+            echo "Automatic publication is scoped to the requested v1.1.1."
             exit 0
           fi
           version="$(jq -r .version src-tauri/tauri.conf.json)"
