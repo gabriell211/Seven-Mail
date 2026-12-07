@@ -33,12 +33,14 @@ test("counts and matches update when native message flags change",()=>{
   assert.deepEqual(ids(quickFilterFolder(updated,inbox,"pinned","all",false)),["unread","pinned"]);
   assert.equal(matchesQuickFilter({...base,isRead:undefined} as unknown as typeof base,"unread"),false);
 });
-test("the reader uses one predicate for unread count and list, and status tabs bypass grouping",()=>{
+test("the reader uses one predicate for unread count and list, and all tabs use a flat list",()=>{
   const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
   assert.ok(app.includes('visibleUnreadCount=quickFilterFolder(messages,folder,"unread","all",false).length'));
   assert.ok(app.includes('baseFolderMessages=quickFilterFolder(messages,folder,quickFilter'));
   assert.ok(app.includes('conversationView&&quickFilter==="all"'));
-  assert.ok(app.includes('quickFilter==="all"&&collapsedGroups.includes(group.label)'));
+  assert.ok(app.includes('items={folderMessages}'));
+  assert.ok(app.includes('renderItem={renderMessageRow}'));
+  assert.doesNotMatch(app,/collapsedGroups|messageGroups|message-group-header/);
   for(const filter of ["all","unread","flagged","pinned","attachments"]){
     assert.ok(app.includes('aria-pressed={quickFilter==="'+filter+'"} onClick={()=>chooseQuickFilter("'+filter+'")}'));
   }
