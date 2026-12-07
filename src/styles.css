@@ -640,10 +640,6 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 
 /* Configurable inbox organization */
 .message-date-group{display:flex;flex-direction:column}
-.message-group-header{height:31px;display:flex;align-items:center;gap:7px;padding:0 12px;background:color-mix(in srgb,var(--soft) 86%,transparent);border-top:1px solid var(--line);border-bottom:1px solid var(--line);color:var(--muted)}
-.message-group-header svg{transition:transform .16s ease}
-.message-group-header b{font-size:8px;letter-spacing:.07em;text-transform:uppercase}
-.message-group-header span{margin-left:auto;min-width:20px;padding:2px 6px;border-radius:999px;background:var(--solid);font-size:8px;text-align:center}
 .message.conditional{border-left-width:3px!important;border-left-style:solid!important}
 .message{position:relative}
 .message-row-controls{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0;max-width:76px}
