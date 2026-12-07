@@ -314,8 +314,10 @@ export function Composer({
   useLayoutEffect(() => {
     const editor=editorRef.current;
     if(draft.mode!=="rich"||!editor)return;
-    if(editor.innerHTML!==draft.bodyHtml){
-      editor.innerHTML=draft.bodyHtml;
+    // Give an empty editing host a real caret position in desktop webviews.
+    const html=draft.bodyHtml||"<br>";
+    if(editor.innerHTML!==html){
+      editor.innerHTML=html;
       editorSelection.current=null;
       if(document.activeElement===editor)placeComposeCaret(editor);
     }
@@ -426,11 +428,10 @@ export function Composer({
     const editor = editorRef.current;
     if (!editor) return;
     rememberEditorSelection();
-    setDraft((current) => ({
-      ...current,
-      bodyText: editor.innerText,
-      bodyHtml: editor.innerHTML,
-    }));
+    // Capture the DOM now, not inside a deferred React state updater.
+    const bodyText=editor.innerText;
+    const bodyHtml=editor.innerHTML;
+    setDraft((current) => ({ ...current, bodyText, bodyHtml }));
   }
 
   function toggleDictation() {
@@ -833,7 +834,7 @@ export function Composer({
 
   return (
     <div className="modal-backdrop composer-backdrop" onMouseDown={()=>void saveAndClose()}>
-      <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" aria-labelledby="composer-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" aria-labelledby="composer-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event)=>event.stopPropagation()}>
         {draggingFiles&&<div className="composer-drop-overlay"><Icon name="paperclip" size={28}/><b>Solte para anexar</b></div>}
         <header className="modal-header compact-header">
           <div>
@@ -917,10 +918,13 @@ export function Composer({
         </div>
 
         
+          <div className="composer-editor-shell">
+          {(!draft.bodyHtml||draft.bodyHtml==="<br>")&&<span className="composer-editor-placeholder" aria-hidden="true">Escreva sua mensagem...</span>}
           <div
             ref={editorRef}
             className="editor rich-editor"
-            contentEditable
+            contentEditable={true}
+            tabIndex={0}
             suppressContentEditableWarning
             spellCheck
             lang={settings.composeLanguage??"pt-BR"}
@@ -929,12 +933,14 @@ export function Composer({
             role="textbox"
             aria-label="Corpo da mensagem"
             aria-multiline="true"
-            data-placeholder="Escreva sua mensagem..."
+            aria-placeholder="Escreva sua mensagem..."
             onInput={syncEditor}
+            onCompositionEnd={syncEditor}
             onBlur={rememberEditorSelection}
             onMouseUp={rememberEditorSelection}
             onKeyUp={rememberEditorSelection}
           />
+          </div>
 
 
         {linkPreview&&<div className="composer-link-preview"><span className="link-preview-glyph">↗</span><div><b>{linkPreview.host}</b><small>{linkPreview.path||"/"}</small><code>{linkPreview.href}</code></div></div>}
