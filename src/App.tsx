@@ -511,7 +511,6 @@ function MailView({transferDetails,onEditRemoteDraft,onEmptyRemoteFolder,onPerma
   const [details,setDetails] = useState<{message:MailMessage;tab:"attachments"|"headers"|"source"}|null>(null);
   const [policySnapshot,setProviderPolicy] = useState<{key:string;policy:Awaited<ReturnType<typeof bridge.providerMessagePolicy>>} | undefined>();
   const [reactionBusy,setReactionBusy] = useState(false);
-  const [collapsedGroups,setCollapsedGroups] = useState<string[]>([]);
   const swipeStartRef=useRef<{id:string;x:number;y:number}|null>(null);
   const selected = findSelectedMessage(messages,selectedId);
   const selectedKey=selected?messageKey(selected):undefined;
@@ -653,32 +652,6 @@ function MailView({transferDetails,onEditRemoteDraft,onEmptyRemoteFolder,onPerma
   const favoriteFolderPaths=settings.favoriteFolders?.[folderPrefKey]??[];
   const favoriteFolders=visibleFolders.filter((item)=>favoriteFolderPaths.includes(item.path));
   const favoriteCategories=categories.filter((item)=>item.favorite);
-  const messageGroups=useMemo(()=>{
-    const today=new Date();
-    const todayStart=new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime();
-    const yesterdayStart=todayStart-86_400_000;
-    const weekStart=todayStart-6*86_400_000;
-    const groups=new Map<string,MailMessage[]>();
-    for(const message of folderMessages){
-      const time=new Date(message.receivedAt).getTime();
-      const label=time>=todayStart?"Hoje":time>=yesterdayStart?"Ontem":time>=weekStart?"Esta semana":"Mais antigas";
-      groups.set(label,[...(groups.get(label)??[]),message]);
-    }
-    return ["Hoje","Ontem","Esta semana","Mais antigas"]
-      .map((label)=>({label,messages:groups.get(label)??[]}))
-      .filter((group)=>group.messages.length>0);
-  },[folderMessages]);
-
-  const virtualRows=useMemo<Array<
-    | {kind:"group";label:string;count:number}
-    | {kind:"message";message:MailMessage}
-  >>(()=>messageGroups.flatMap((group)=>[
-    {kind:"group" as const,label:group.label,count:group.messages.length},
-    ...(quickFilter==="all"&&collapsedGroups.includes(group.label)
-      ? []
-      : group.messages.map((message)=>({kind:"message" as const,message}))),
-  ]),[messageGroups,collapsedGroups,quickFilter]);
-
   function conditionalAccent(message:MailMessage):string|undefined {
     for(const rule of settings.conditionalMailRules??[]){
       const value=rule.value.toLocaleLowerCase("pt-BR");
@@ -923,15 +896,12 @@ function MailView({transferDetails,onEditRemoteDraft,onEmptyRemoteFolder,onPerma
             {draft.attachments.length>0&&<span className="draft-attachment-count"><Icon name="paperclip" size={13}/>{draft.attachments.length}</span>}
           </button>)}</div>}
           <VirtualList
-            items={virtualRows}
+            items={folderMessages}
             estimateSize={settings.compact?62:78}
-            getSize={(row)=>row.kind==="group"?34:(settings.compact?62:78)}
-            getKey={(row)=>row.kind==="group"?`group-${row.label}`:messageKey(row.message)}
+            getKey={messageKey}
             className="message-list virtual-message-list"
             ariaLabel={`Mensagens em ${folder.name}`}
-            renderItem={(row)=>row.kind==="group"
-              ? <button className="message-group-header" aria-expanded={quickFilter!=="all"||!collapsedGroups.includes(row.label)} onClick={()=>quickFilter==="all"&&setCollapsedGroups((current)=>current.includes(row.label)?current.filter((item)=>item!==row.label):[...current,row.label])}><Icon name="chevron" size={12}/><b>{row.label}</b><span>{row.count}</span></button>
-              : renderMessageRow(row.message)}
+            renderItem={renderMessageRow}
           />
           {displayMessages.length>folderMessages.length&&<button className="load-more-mail" onClick={()=>setVisibleCount(value=>value+(settings.mailPageSize??50))}>Carregar mais · {displayMessages.length-folderMessages.length} restantes</button>}
         </>
