@@ -41,3 +41,9 @@ test("the managed footer flows below the editable message without occupying the 
   assert.match(css,/\.composer-editor-shell\.has-managed-footer\{[^}]*flex-direction:column[^}]*overflow:auto/);
   assert.match(css,/\.composer-editor-shell\.has-managed-footer>\.editor\{[^}]*flex:0 0 auto/);
 });
+
+test("typing in the composer still resets the native idle lock timer",()=>{
+  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+  assert.ok(app.includes('window.addEventListener(event,onActivity,{passive:true,capture:true})'));
+  assert.ok(app.includes('window.removeEventListener(event,onActivity,true)'));
+});
