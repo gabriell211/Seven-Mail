@@ -2870,11 +2870,12 @@ function UnlockedApp() {
     }
     const onActivity=(event:Event)=>{ if(event.isTrusted) updateActivity(); };
     const events=["pointerdown","keydown","wheel","touchstart"] as const;
-    for(const event of events) window.addEventListener(event,onActivity,{passive:true});
+    // Observe activity before editors isolate keyboard shortcuts in the bubble phase.
+    for(const event of events) window.addEventListener(event,onActivity,{passive:true,capture:true});
     updateActivity(true);
     return ()=>{
       disposed=true;
-      for(const event of events) window.removeEventListener(event,onActivity);
+      for(const event of events) window.removeEventListener(event,onActivity,true);
     };
   },[lockConfigured,settings.appLockMinutes]);
 

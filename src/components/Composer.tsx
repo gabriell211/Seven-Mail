@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Icon } from "../icons";
 import { bridge } from "../lib/bridge";
-import { defaultSignature,managedSignatureHtml,replaceManagedSignature,composedPlainText,prepareComposeHtml,placeComposeCaret } from "../lib/signatures";
+import { defaultSignature,managedSignatureHtml,replaceManagedSignature,composedPlainText,prepareComposeHtml,placeComposeCaret,splitComposeHtml } from "../lib/signatures";
 import type { AccountProfile, AppSettings, ContactItem, ContentBlockItem, MailTemplateItem, QueuedAttachment, SignatureItem, WorkspaceDocument } from "../types";
 
 interface SpeechRecognitionLike {
@@ -210,6 +210,7 @@ export function Composer({
   const [dictating,setDictating]=useState(false);
   const [smimeIdentity,setSmimeIdentity]=useState(false);
   const [uploadProgress,setUploadProgress]=useState<{done:number;total:number;name:string}|null>(null);
+  const {messageHtml,footerHtml}=useMemo(()=>splitComposeHtml(draft.bodyHtml),[draft.bodyHtml]);
   const editorRef = useRef<HTMLDivElement>(null);
   const editorInitialized=useRef(false);
   const editorSelection=useRef<Range|null>(null);
@@ -314,8 +315,10 @@ export function Composer({
   useLayoutEffect(() => {
     const editor=editorRef.current;
     if(draft.mode!=="rich"||!editor)return;
-    if(editor.innerHTML!==draft.bodyHtml){
-      editor.innerHTML=draft.bodyHtml;
+    // Give an empty editing host a real caret position in desktop webviews.
+    const html=messageHtml||"<br>";
+    if(editor.innerHTML!==html){
+      editor.innerHTML=html;
       editorSelection.current=null;
       if(document.activeElement===editor)placeComposeCaret(editor);
     }
@@ -324,7 +327,7 @@ export function Composer({
       editor.focus();
       placeComposeCaret(editor);
     }
-  }, [draft.bodyHtml, draft.mode]);
+  }, [messageHtml, draft.mode]);
 
   useEffect(() => {
     if (!account) return;
@@ -426,11 +429,14 @@ export function Composer({
     const editor = editorRef.current;
     if (!editor) return;
     rememberEditorSelection();
-    setDraft((current) => ({
-      ...current,
-      bodyText: editor.innerText,
-      bodyHtml: editor.innerHTML,
-    }));
+    // Capture the DOM now, not inside a deferred React state updater.
+    const text=editor.innerText;
+    const html=editor.innerHTML;
+    setDraft(current=>{
+      const {footerHtml}=splitComposeHtml(current.bodyHtml);
+      return {...current,bodyHtml:html+footerHtml,
+        bodyText:footerHtml?[text.trimEnd(),composedPlainText(footerHtml).trimStart()].filter(Boolean).join("\n\n"):text};
+    });
   }
 
   function toggleDictation() {
@@ -599,25 +605,22 @@ export function Composer({
   function useTemplate(id: string) {
     const template = templates.find((item)=>item.id===id);
     if (!template) return;
-    setDraft((current)=>({
-      ...current,
-      subject:template.subject,
-      bodyText:template.bodyText,
-      bodyHtml:template.bodyHtml||plainTextToHtml(template.bodyText),
-      mode:"rich",
-    }));
+    setDraft(current=>{
+      const currentParts=splitComposeHtml(current.bodyHtml);
+      const templateParts=splitComposeHtml(template.bodyHtml||plainTextToHtml(template.bodyText));
+      const html=templateParts.messageHtml+(currentParts.footerHtml||templateParts.footerHtml);
+      return {...current,subject:template.subject,bodyText:composedPlainText(html),bodyHtml:html,mode:"rich"};
+    });
   }
 
   function insertContentBlock(id: string) {
     const block = contentBlocks.find((item)=>item.id===id);
     if (!block) return;
-    setDraft((current)=>({
-      ...current,
-      bodyText:`${current.bodyText}${current.bodyText.trim()?"\n\n":""}${block.bodyText}`,
-      bodyHtml:current.mode==="rich"
-        ? `${current.bodyHtml}${current.bodyHtml.trim()?"<br><br>":""}${block.bodyHtml || plainTextToHtml(block.bodyText)}`
-        : current.bodyHtml,
-    }));
+    setDraft(current=>{
+      const {messageHtml,footerHtml}=splitComposeHtml(current.bodyHtml);
+      const html=messageHtml+(composedPlainText(messageHtml).trim()?"<br><br>":"")+(block.bodyHtml||plainTextToHtml(block.bodyText))+footerHtml;
+      return {...current,bodyText:composedPlainText(html),bodyHtml:html,mode:"rich"};
+    });
   }
 
   function recipientsValid(raw: string): boolean {
@@ -833,7 +836,7 @@ export function Composer({
 
   return (
     <div className="modal-backdrop composer-backdrop" onMouseDown={()=>void saveAndClose()}>
-      <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" aria-labelledby="composer-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className={draggingFiles?"modal compose-modal composer-pro dragging-files":"modal compose-modal composer-pro"} role="dialog" aria-modal="true" aria-labelledby="composer-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event)=>event.stopPropagation()}>
         {draggingFiles&&<div className="composer-drop-overlay"><Icon name="paperclip" size={28}/><b>Solte para anexar</b></div>}
         <header className="modal-header compact-header">
           <div>
@@ -917,10 +920,13 @@ export function Composer({
         </div>
 
         
+          <div className={`composer-editor-shell${footerHtml?" has-managed-footer":""}`}>
+          {(!messageHtml||messageHtml==="<br>"||messageHtml==="<div><br></div><div><br></div>")&&<span className="composer-editor-placeholder" aria-hidden="true">Escreva sua mensagem...</span>}
           <div
             ref={editorRef}
             className="editor rich-editor"
-            contentEditable
+            contentEditable={true}
+            tabIndex={0}
             suppressContentEditableWarning
             spellCheck
             lang={settings.composeLanguage??"pt-BR"}
@@ -929,12 +935,15 @@ export function Composer({
             role="textbox"
             aria-label="Corpo da mensagem"
             aria-multiline="true"
-            data-placeholder="Escreva sua mensagem..."
+            aria-placeholder="Escreva sua mensagem..."
             onInput={syncEditor}
+            onCompositionEnd={syncEditor}
             onBlur={rememberEditorSelection}
             onMouseUp={rememberEditorSelection}
             onKeyUp={rememberEditorSelection}
           />
+          {footerHtml&&<div className="composer-managed-footer" aria-label="Assinatura e histórico da mensagem" dangerouslySetInnerHTML={{__html:sanitizeOutgoingHtml(footerHtml)}}/>}
+          </div>
 
 
         {linkPreview&&<div className="composer-link-preview"><span className="link-preview-glyph">↗</span><div><b>{linkPreview.host}</b><small>{linkPreview.path||"/"}</small><code>{linkPreview.href}</code></div></div>}

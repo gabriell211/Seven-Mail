@@ -74,6 +74,19 @@ export function prepareComposeHtml(html:string):string {
   return template.innerHTML;
 }
 
+// Separate the editing host from the managed footer without changing the stored mail format.
+export function splitComposeHtml(html:string):{messageHtml:string;footerHtml:string}{
+  const template=document.createElement("template");
+  template.innerHTML=html;
+  const signature=document.createElement("template");
+  const quote=document.createElement("template");
+  for(const node of Array.from(template.content.children)){
+    if(node.hasAttribute("data-seven-signature"))signature.content.append(node);
+    else if(node.hasAttribute("data-seven-quote"))quote.content.append(node);
+  }
+  return {messageHtml:template.innerHTML,footerHtml:signature.innerHTML+quote.innerHTML};
+}
+
 export function placeComposeCaret(editor:HTMLElement):void {
   const selection=editor.ownerDocument.getSelection();
   if(!selection)return;
