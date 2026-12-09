@@ -53,7 +53,7 @@ test("default signature stays below editable multiline message and is queued onc
   await page.keyboard.press("Enter");
   await page.keyboard.type("Segunda linha");
   await page.keyboard.insertText(" — ação");
-  await expect(editor).toHaveText(/Primeira linha\s+Segunda linha — ação/);
+  await expect(editor).toHaveText(/Primeira linha\s+Segunda linha — ação/, { useInnerText: true });
   await expect(editor).toBeFocused();
   await expect(footer).toContainText("Equipe Seven");
   await expect(editor).not.toContainText("Equipe Seven");
