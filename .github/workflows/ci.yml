@@ -21,6 +21,39 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  composer-typing:
+    name: Composer typing (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --strict-peer-deps --strict-allow-scripts
+      - name: Install isolated browser test runner
+        run: npm install --prefix tests/browser --no-save --no-package-lock --ignore-scripts --strict-peer-deps @playwright/test@1.65.2
+      - name: Install Chromium (Linux)
+        if: runner.os == 'Linux'
+        run: node tests/browser/node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Install Chromium (Windows)
+        if: runner.os == 'Windows'
+        run: node tests/browser/node_modules/@playwright/test/cli.js install chromium
+      - name: Exercise actual compose editor
+        run: node tests/browser/node_modules/@playwright/test/cli.js test --config tests/browser/playwright.config.mjs
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: composer-typing-${{ runner.os }}
+          path: tests/browser/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   rust:
     runs-on: ubuntu-22.04
     env:
