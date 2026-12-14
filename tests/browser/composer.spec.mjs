@@ -120,3 +120,38 @@ test("narrow desktop composer keeps a writable document above its signature", as
   expect(payload.bodyHtml.match(/data-seven-signature=/g)).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test("CC and CCO are optional and populated copy recipients cannot become hidden", async ({ page }) => {
+  await openComposer(page, true);
+  const cc = page.getByPlaceholder("copia@dominio.com");
+  const bcc = page.getByPlaceholder("copia.oculta@dominio.com");
+  const ccToggle = page.getByLabel("Mostrar CC", { exact: true });
+  const bccToggle = page.getByLabel("Mostrar CCO", { exact: true });
+  const options = page.getByText("Mais opções", { exact: true });
+  await expect(page.locator(".recipient-toggles")).toHaveCount(0);
+  await expect(cc).toHaveCount(0);
+  await expect(bcc).toHaveCount(0);
+  await expect(ccToggle).toBeHidden();
+  await expect(bccToggle).toBeHidden();
+  await options.click();
+  await ccToggle.check();
+  await bccToggle.check();
+  await expect(cc).toBeVisible();
+  await expect(bcc).toBeVisible();
+  await cc.fill("copy@example.test");
+  await bcc.fill("blind@example.test");
+  await expect(ccToggle).toBeDisabled();
+  await expect(bccToggle).toBeDisabled();
+  await options.click();
+  await expect(cc).toBeVisible();
+  await expect(bcc).toBeVisible();
+  await expect(cc).toHaveValue("copy@example.test");
+  await expect(bcc).toHaveValue("blind@example.test");
+  await cc.clear();
+  await bcc.clear();
+  await options.click();
+  await ccToggle.uncheck();
+  await bccToggle.uncheck();
+  await expect(cc).toHaveCount(0);
+  await expect(bcc).toHaveCount(0);
+});
