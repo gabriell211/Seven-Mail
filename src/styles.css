@@ -1483,8 +1483,6 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .accent-hue-row.preset-color-row{grid-template-columns:minmax(0,1fr);margin-bottom:12px}
 
 /* Outlook-inspired envelope and continuous message document. */
-.composer-pro .composer-toolbar{padding:6px 16px;gap:4px}
-.composer-pro .composer-toolbar button{font-size:11px;min-height:30px;padding-inline:8px}
 .composer-envelope{display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;align-items:start;padding:10px 16px;border-bottom:1px solid var(--line)}
 .composer-envelope .composer-send{min-width:0;min-height:76px;flex-direction:column;gap:7px;font-size:12px;padding:8px 4px}
 .composer-envelope .composer-fields{border:0;min-width:0}
@@ -1517,3 +1515,8 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
   .composer-pro .composer-editor-shell>.rich-editor,.composer-pro .composer-managed-footer{padding-inline:16px}
   .composer-pro .composer-editor-placeholder{left:16px;right:16px}
 }
+
+/* Optional formatting commands, no permanent toolbar in the document. */
+.composer-pro .composer-format-options{display:flex;flex-wrap:wrap;gap:5px;padding:6px 8px}
+.composer-pro .composer-format-options button{min-height:30px;padding:5px 9px;background:var(--soft);color:var(--text);border-radius:6px;font-size:11px}
+.composer-pro .composer-format-options button:hover{background:var(--accent-soft);color:var(--accent)}
