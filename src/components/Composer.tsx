@@ -214,6 +214,7 @@ export function Composer({
   const editorRef = useRef<HTMLDivElement>(null);
   const editorInitialized=useRef(false);
   const composingRef=useRef(false);
+  const lastLocalMessageHtml=useRef<string|null>(null);
   const safeFooterHtml=useMemo(()=>sanitizeOutgoingHtml(footerHtml),[footerHtml]);
   const editorSelection=useRef<Range|null>(null);
   const finishedRef = useRef(false);
@@ -319,7 +320,10 @@ export function Composer({
     if(draft.mode!=="rich"||!editor||composingRef.current)return;
     // Give an empty editing host a real caret position in desktop webviews.
     const html=messageHtml||"<br>";
-    if(editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html){
+    // React renders the draft for persistence, but native input owns the live DOM.
+    // Never rewrite a locally produced snapshot (WebView2 may normalize its HTML).
+    if(lastLocalMessageHtml.current!==messageHtml&&editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html){
+      lastLocalMessageHtml.current=null;
       editor.innerHTML=html;
       editorSelection.current=null;
       if(document.activeElement===editor)placeComposeCaret(editor);
@@ -434,6 +438,7 @@ export function Composer({
     // Capture the DOM now, not inside a deferred React state updater.
     const text=editor.innerText;
     const html=editor.innerHTML;
+    lastLocalMessageHtml.current=splitComposeHtml(html).messageHtml;
     setDraft(current=>{
       const {footerHtml}=splitComposeHtml(current.bodyHtml);
       return {...current,bodyHtml:html+footerHtml,
@@ -901,7 +906,7 @@ export function Composer({
         </div>
 
           <div className={`composer-editor-shell${footerHtml?" has-managed-footer":""}`} onMouseDown={(event)=>{if(event.target===event.currentTarget){event.preventDefault();focusMessageEditor();}}}>
-          {(!messageHtml||messageHtml==="<br>"||messageHtml==="<div><br></div><div><br></div>")&&<span className="composer-editor-placeholder" aria-hidden="true">Escreva sua mensagem...</span>}
+          <span className="composer-editor-placeholder" hidden={Boolean(messageHtml&&messageHtml!=="<br>"&&messageHtml!=="<div><br></div><div><br></div>")} aria-hidden="true">Escreva sua mensagem...</span>
           <div
             ref={editorRef}
             className="editor rich-editor"
