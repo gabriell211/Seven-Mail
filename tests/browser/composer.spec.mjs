@@ -73,15 +73,14 @@ test("narrow desktop composer keeps a writable document above its signature", as
   const sendButton = page.getByRole("button", { name: "Enviar", exact: true });
   const toolbar = page.getByRole("group", { name: "Formatação da mensagem" });
   await expect(footer).toBeVisible();
-  await expect(toolbar).toBeVisible();
+  await expect(page.locator(".composer-content .composer-toolbar")).toHaveCount(0);
+  await expect(toolbar).toBeHidden();
   await expect(sendButton).toBeVisible();
   const before = await editor.boundingBox();
   const signature = await footer.boundingBox();
   const envelope = await sendButton.boundingBox();
-  const formatting = await toolbar.boundingBox();
   expect(before.height).toBeGreaterThanOrEqual(76);
   expect(signature.y).toBeGreaterThanOrEqual(before.y + before.height - 1);
-  expect(formatting.y).toBeLessThan(envelope.y);
   expect(envelope.y).toBeLessThan(before.y);
   await editor.click({ position: { x: 26, y: 19 } });
   await page.keyboard.type("Bom dia");
@@ -97,6 +96,10 @@ test("narrow desktop composer keeps a writable document above its signature", as
   await page.getByText("Mais opções", { exact: true }).click();
   await expect(page.getByText("Recibo leitura", { exact: true })).toBeVisible();
   await page.getByText("Mais opções", { exact: true }).click();
+  await page.getByText("Formatação", { exact: true }).click();
+  await expect(toolbar).toBeVisible();
+  await page.getByText("Formatação", { exact: true }).click();
+  await expect(toolbar).toBeHidden();
   const payload = await send(page);
   expect(payload.bodyText).toMatch(/Ola, Bom dia\s+Mensagem com acentuação\.\s+Atenciosamente,/);
   expect(payload.bodyHtml.match(/data-seven-signature=/g)).toHaveLength(1);
