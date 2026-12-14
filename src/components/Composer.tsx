@@ -890,13 +890,9 @@ export function Composer({
                 <em>{item.source==="ldap"?"Diretório":"Contato"}</em>
               </button>)}
             </div>}
-            <span className="recipient-toggles">
-              <button type="button" onClick={() => setShowCc((value) => !value)}>CC</button>
-              <button type="button" onClick={() => setShowBcc((value) => !value)}>CCO</button>
-            </span>
           </label>
-          {showCc && <label><span>CC</span><input value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="copia@dominio.com" /></label>}
-          {showBcc && <label><span>CCO</span><input value={draft.bcc} onChange={(event) => setDraft((current) => ({ ...current, bcc: event.target.value }))} placeholder="copia.oculta@dominio.com" /></label>}
+          {(showCc||Boolean(draft.cc.trim())) && <label><span>CC</span><input value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="copia@dominio.com" /></label>}
+          {(showBcc||Boolean(draft.bcc.trim())) && <label><span>CCO</span><input value={draft.bcc} onChange={(event) => setDraft((current) => ({ ...current, bcc: event.target.value }))} placeholder="copia.oculta@dominio.com" /></label>}
           <label>
             <span>Assunto</span>
             <input value={draft.subject} onChange={(event) => setDraft((current) => ({ ...current, subject: event.target.value }))} placeholder="Assunto" />
@@ -999,6 +995,8 @@ export function Composer({
             <details className="composer-advanced">
               <summary>Mais opções</summary>
               <div className="composer-advanced-options">
+                <label className="composer-mini-check" title="Remova os endereços antes de ocultar o campo"><input type="checkbox" checked={showCc||Boolean(draft.cc.trim())} disabled={Boolean(draft.cc.trim())} onChange={(event)=>setShowCc(event.target.checked)}/> Mostrar CC</label>
+                <label className="composer-mini-check" title="Remova os endereços antes de ocultar o campo"><input type="checkbox" checked={showBcc||Boolean(draft.bcc.trim())} disabled={Boolean(draft.bcc.trim())} onChange={(event)=>setShowBcc(event.target.checked)}/> Mostrar CCO</label>
             {accountSignatures.length > 0 && <select className="signature-picker" aria-label="Inserir assinatura" defaultValue="" onChange={(event) => { if (event.target.value) insertSignature(event.target.value); event.currentTarget.value = ""; }}><option value="">Assinatura</option>{accountSignatures.map((signature) => <option key={signature.id} value={signature.id}>{signature.name}{signature.isDefault ? " · padrão" : ""}</option>)}</select>}
             {templates.length>0&&<select className="signature-picker" aria-label="Aplicar modelo" defaultValue="" onChange={(event)=>{if(event.target.value)useTemplate(event.target.value);event.currentTarget.value="";}}><option value="">Modelo</option>{templates.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
             {contentBlocks.length>0&&<select className="signature-picker" aria-label="Inserir bloco" defaultValue="" onChange={(event)=>{if(event.target.value)insertContentBlock(event.target.value);event.currentTarget.value="";}}><option value="">Bloco</option>{contentBlocks.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
