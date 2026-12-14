@@ -1520,3 +1520,16 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .composer-pro .composer-format-options{display:flex;flex-wrap:wrap;gap:5px;padding:6px 8px}
 .composer-pro .composer-format-options button{min-height:30px;padding:5px 9px;background:var(--soft);color:var(--text);border-radius:6px;font-size:11px}
 .composer-pro .composer-format-options button:hover{background:var(--accent-soft);color:var(--accent)}
+
+/* One compact footer row: only essential actions are exposed by default. */
+.composer-pro .composer-footer{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center}
+.composer-pro .composer-footer>.composer-options{max-height:none;overflow:visible;flex-wrap:wrap;padding:0}
+.composer-pro .composer-footer>.composer-actions{width:auto;align-self:end}
+.composer-pro .composer-advanced[open]{flex:1 1 100%;max-height:23vh;overflow:auto}
+.composer-pro .composer-advanced-options{align-items:center}
+.composer-pro .composer-format-menu{padding:0 8px 4px}
+.composer-pro .composer-advanced .send-delay{display:block;padding:4px 8px}
+@media(max-width:560px){
+  .composer-pro .composer-footer{grid-template-columns:minmax(0,1fr)}
+  .composer-pro .composer-footer>.composer-actions{justify-content:flex-end}
+}
