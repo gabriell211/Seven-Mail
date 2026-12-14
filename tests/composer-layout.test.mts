@@ -37,7 +37,9 @@ test("empty composer keeps a native editing position and isolates keyboard event
   assert.ok(composer.includes('onCompositionEnd={()=>{composingRef.current=false;syncEditor();}}'));
   assert.ok(composer.includes('if(draft.mode!=="rich"||!editor||composingRef.current)return;'));
   assert.ok(composer.includes('if (!editor||composingRef.current) return;'));
-  assert.ok(composer.includes('if(editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html)'));
+  assert.ok(composer.includes('if(lastLocalMessageHtml.current!==messageHtml&&editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html)'));
+  assert.ok(composer.includes('lastLocalMessageHtml.current=splitComposeHtml(html).messageHtml;'));
+  assert.match(composer,/className="composer-editor-placeholder" hidden=\{/);
   assert.match(composer,/className="composer-editor-placeholder"[\s\S]*ref=\{editorRef\}/);
   assert.match(css,/\.composer-editor-placeholder\{[^}]*pointer-events:none/);
   assert.match(css,/\.composer-editor-shell\{[^}]*min-height:140px/);
