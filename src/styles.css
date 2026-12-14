@@ -1481,3 +1481,39 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 
 /* The rainbow control exists only in custom mode; keep the color sample visible. */
 .accent-hue-row.preset-color-row{grid-template-columns:minmax(0,1fr);margin-bottom:12px}
+
+/* Outlook-inspired envelope and continuous message document. */
+.composer-pro .composer-toolbar{padding:6px 16px;gap:4px}
+.composer-pro .composer-toolbar button{font-size:11px;min-height:30px;padding-inline:8px}
+.composer-envelope{display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;align-items:start;padding:10px 16px;border-bottom:1px solid var(--line)}
+.composer-envelope .composer-send{min-width:0;min-height:76px;flex-direction:column;gap:7px;font-size:12px;padding:8px 4px}
+.composer-envelope .composer-fields{border:0;min-width:0}
+.composer-envelope .composer-fields label{min-height:36px;padding:0;grid-template-columns:64px minmax(0,1fr) auto;gap:8px}
+.composer-envelope .composer-fields label>span{font-size:12px}
+.composer-envelope .composer-fields input,.composer-envelope .composer-fields select{font-size:13px;min-height:30px}
+.composer-envelope .composer-fields input:focus{box-shadow:inset 0 -1px var(--accent)}
+.composer-envelope .recipient-toggles button{font-size:11px}
+.composer-envelope .composer-from-row{grid-template-columns:minmax(0,.7fr) minmax(0,1fr)}
+.composer-pro .composer-editor-shell{flex:1 1 220px;min-height:168px;flex-direction:column;overflow:auto;background:#fff;color:#202124;cursor:text}
+.composer-pro .composer-editor-shell>.rich-editor{flex:1 0 auto;min-height:104px;padding:16px 24px;font-size:14px;line-height:1.55;color:inherit;background:transparent;caret-color:#202124;overflow:visible;user-select:text;-webkit-user-select:text}
+.composer-pro .composer-editor-shell.has-managed-footer>.rich-editor{flex:0 0 auto;min-height:76px;padding-bottom:4px}
+.composer-pro .composer-editor-placeholder{top:16px;left:24px;right:24px;color:#777}
+.composer-pro .composer-managed-footer{padding:0 24px 24px;color:inherit;cursor:default}
+.composer-pro .composer-managed-footer [data-seven-signature] img{max-width:min(100%,580px);height:auto}
+.composer-pro .composer-managed-footer [data-seven-signature] table{max-width:100%}
+.composer-pro .composer-editor-shell a{color:#0756a5}
+.composer-pro .composer-footer{padding:8px 16px;gap:6px}
+.composer-pro .composer-options{max-height:22vh;overflow:auto;gap:8px;align-items:center}
+.composer-pro .composer-options .ghost,.composer-pro .composer-options select,.composer-pro .composer-mini-check,.composer-pro .send-delay{font-size:11px}
+.composer-pro .composer-advanced{flex:0 1 auto;min-width:0;font-size:11px;color:var(--muted)}
+.composer-pro .composer-advanced[open]{flex:1 1 100%}
+.composer-pro .composer-advanced summary{cursor:pointer;padding:6px 8px;border-radius:7px}
+.composer-pro .composer-advanced summary:hover{background:var(--soft)}
+.composer-advanced-options{display:flex;flex-wrap:wrap;gap:8px 14px;padding:7px 8px}
+@media(max-width:560px){
+  .composer-envelope{grid-template-columns:64px minmax(0,1fr);gap:8px;padding:8px 10px}
+  .composer-envelope .composer-fields label{grid-template-columns:44px minmax(0,1fr) auto;gap:4px}
+  .composer-envelope .composer-from-row{grid-template-columns:1fr}
+  .composer-pro .composer-editor-shell>.rich-editor,.composer-pro .composer-managed-footer{padding-inline:16px}
+  .composer-pro .composer-editor-placeholder{left:16px;right:16px}
+}
