@@ -1,7 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { Composer } from "../../src/components/Composer";
+import { Composer, type ComposeDraft } from "../../src/components/Composer";
+import { GeminiPanel } from "../../src/components/GeminiPanel";
 import type { AccountProfile, AppSettings, QueueOperation, SignatureItem, WorkspaceDocument } from "../../src/types";
 import "../../src/styles.css";
 
@@ -21,6 +22,10 @@ const signature: SignatureItem = {
   bodyText: "Atenciosamente,\nEquipe Seven", bodyHtml: "<div>Atenciosamente,</div><div>Equipe Seven</div>",
   isDefault: true,
 };
+const approvedAiDraft = {
+  id: "ci-ai-draft", accountId: account.id, to: "recipient@example.test",
+  subject: "Resposta gerada", bodyText: "Bom dia, o relatório foi revisado.\nAguardamos sua confirmação.",
+};
 const state = { drafts: [] as WorkspaceDocument[], queued: [] as QueueOperation[], closed: false };
 Object.assign(window, { composerTest: state });
 
@@ -30,6 +35,12 @@ mockIPC((command, args) => {
   const payload = args as Record<string, unknown> | undefined;
   switch (command) {
     case "list_workspace": return [];
+    case "list_cached_messages": return [];
+    case "gemini_status": return { configured: true, authMode: "api_key", selectedModel: "gemini-3.5-flash-lite" };
+    case "gemini_open_read_session": return "ci-session";
+    case "gemini_ask": return { answer: "Rascunho preparado.", proposalId: "ci-proposal", draft: approvedAiDraft, messageCount: 0 };
+    case "gemini_approve_draft": return approvedAiDraft;
+    case "gemini_revoke": return null;
     case "smime_identity_status": return { configured: false };
     case "upsert_workspace": {
       const document = payload?.document as WorkspaceDocument;
@@ -50,14 +61,20 @@ const imageSignature: SignatureItem = {
   bodyHtml: signature.bodyHtml + '<div><img width="580" height="220" alt="Assinatura de teste" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="></div>',
 };
 const signatures = params.has("signature-image") ? [imageSignature] : params.has("signature") ? [signature] : [];
+const noop = () => undefined;
+const noopSaveSignature = async () => undefined;
 function ComposerHost() {
+  const [aiDraft, setAiDraft] = React.useState<ComposeDraft>();
   const [, setTick] = React.useState(0);
   React.useEffect(() => {
     if (!params.has("parent-refresh")) return;
     const timer = window.setInterval(() => setTick(value => value + 1), 120);
     return () => window.clearInterval(timer);
   }, []);
-  return <Composer accounts={[account]} signatures={signatures} initialAccountId={account.id}
+  if (params.has("ai-draft") && !aiDraft) return <GeminiPanel signatures={signatures} accounts={[account]} initialAccountId={account.id}
+    composeOpen={false} onDraft={setAiDraft} onClose={noop} onSaveSignature={noopSaveSignature}
+    onConnectionRequired={noop} onChangeKey={noop} preferencesRequest={0}/>;
+  return <Composer accounts={[account]} signatures={signatures} initialAccountId={account.id} initialDraft={aiDraft}
     settings={{...settings}} onQueued={() => undefined} onClose={() => { state.closed = true; }}/>;
 }
 createRoot(document.getElementById("root")!).render(

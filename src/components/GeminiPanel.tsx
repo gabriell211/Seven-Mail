@@ -4,6 +4,7 @@ import { Icon } from "../icons";
 import { CreativePreview,GeminiMarkdown,type CreativeMode,type CreativeResult } from "./GeminiCreative";
 import type { SignatureItem } from "../types";
 import { bridge } from "../lib/bridge";
+import { defaultSignature, managedSignatureHtml } from "../lib/signatures";
 import type { AccountProfile,MailMessage } from "../types";
 import type { ComposeDraft } from "./Composer";
 
@@ -57,7 +58,7 @@ function AttachmentPreview({item,onRemove,disabled}:{item:SelectedFile;onRemove:
   return <div className="gemini-attachment">{url&&<img src={url} alt="" loading="lazy"/>}<span><b>{item.file.name}</b><small>{Math.max(1,Math.ceil(item.file.size/1024))} KiB</small></span><button type="button" className="icon-button" title="Remover arquivo" aria-label={`Remover ${item.file.name}`} disabled={disabled} onClick={onRemove}><Icon name="x" size={15}/></button></div>;
 }
 export function GeminiMark(){return <img className="gemini-brand-mark" src="/providers/gemini.svg" width={21} height={21} alt="" aria-hidden="true"/>}
-export function GeminiPanel({accounts,initialAccountId,selectedMessage,onClose,onDraft,composeOpen,onSaveSignature,onConnectionRequired,onChangeKey,preferencesRequest}:{accounts:AccountProfile[];initialAccountId?:string;selectedMessage?:MailMessage;onClose:()=>void;onDraft:(draft:ComposeDraft)=>void;composeOpen:boolean;onSaveSignature:(signature:SignatureItem)=>Promise<void>;onConnectionRequired:()=>void;onChangeKey:()=>void;preferencesRequest:number}){
+export function GeminiPanel({accounts,signatures=[],initialAccountId,selectedMessage,onClose,onDraft,composeOpen,onSaveSignature,onConnectionRequired,onChangeKey,preferencesRequest}:{accounts:AccountProfile[];signatures?:readonly SignatureItem[];initialAccountId?:string;selectedMessage?:MailMessage;onClose:()=>void;onDraft:(draft:ComposeDraft)=>void;composeOpen:boolean;onSaveSignature:(signature:SignatureItem)=>Promise<void>;onConnectionRequired:()=>void;onChangeKey:()=>void;preferencesRequest:number}){
   const [accountId,setAccountId]=useState(initialAccountId??"");
   const grantRef=useRef<Grant|null>(null);
   const alive=useRef(true);
@@ -229,7 +230,9 @@ export function GeminiPanel({accounts,initialAccountId,selectedMessage,onClose,o
       setAnswer(null);
       // React escapes text; the full rich composer supports attachments and inline images.
       const node=document.createElement("div");node.textContent=approved.bodyText;
-      onDraft({...approved,cc:"",bcc:"",bodyHtml:node.innerHTML.replace(/\n/g,"<br>"),mode:"rich",attachments:[]});
+      const signature=defaultSignature(signatures,approved.accountId,replyMode);
+      const bodyText=[approved.bodyText.trimEnd(),signature?.bodyText.trim()??""].filter(Boolean).join("\n\n");
+      onDraft({...approved,cc:"",bcc:"",bodyText,bodyHtml:node.innerHTML.replace(/\n/g,"<br>")+managedSignatureHtml(signature),mode:"rich",attachments:[]});
     }catch(reason){if(alive.current)setError(String(reason));}
     finally{if(alive.current)setBusy(false);}
   }

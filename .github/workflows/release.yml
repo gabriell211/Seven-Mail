@@ -165,12 +165,11 @@ jobs:
           releaseBody: |
             Seven Mail v__VERSION__
 
-            Novidades da v1.1.1:
-            - Correção da digitação e do posicionamento do cursor no editor visual.
-            - Assinatura automática acompanha o texto como rodapé, preservando formatação e imagens.
-            - Histórico de respostas permanece abaixo da assinatura.
-            - Lista de mensagens contínua, sem agrupamentos por data.
-            - Preservação da atividade de teclado para evitar bloqueio automático durante a composição.
+            Novidades da v1.1.2:
+            - Caixa de envio reorganizada com controles essenciais e assinatura automática.
+            - Editor estável durante digitação contínua, salvamento e atualização da interface.
+            - Testes de frases completas, acentos, anexos de assinatura e rascunhos aprovados do Gemini.
+            - Preservação do texto gerado e possibilidade de continuar a edição manual antes do envio.
 
             CI e homologação automatizada são exigidos para a publicação. A conferência com provedores reais e a validação visual no aplicativo instalado permanecem necessárias.
 
@@ -189,8 +188,8 @@ jobs:
           prerelease: false
           args: --bundles ${{ matrix.bundles }}
 
-  publish-v111:
-    name: Publish verified v1.1.1
+  publish-v112:
+    name: Publish verified v1.1.2
     needs: release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -207,8 +206,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="$(tr -d '\r\n' < .github/release-trigger)"
-          if [[ "$tag" != v1.1.1 ]]; then
-            echo "Automatic publication is scoped to the requested v1.1.1."
+          if [[ "$tag" != v1.1.2 ]]; then
+            echo "Automatic publication is scoped to the requested v1.1.2."
             exit 0
           fi
           version="$(jq -r .version src-tauri/tauri.conf.json)"
