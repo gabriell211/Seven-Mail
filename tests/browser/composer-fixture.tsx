@@ -44,10 +44,22 @@ mockIPC((command, args) => {
   }
 }, { shouldMockEvents: true });
 
-const signatures = new URLSearchParams(location.search).has("signature") ? [signature] : [];
+const params = new URLSearchParams(location.search);
+const imageSignature: SignatureItem = {
+  ...signature,
+  bodyHtml: signature.bodyHtml + '<div><img width="580" height="220" alt="Assinatura de teste" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="></div>',
+};
+const signatures = params.has("signature-image") ? [imageSignature] : params.has("signature") ? [signature] : [];
+function ComposerHost() {
+  const [, setTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!params.has("parent-refresh")) return;
+    const timer = window.setInterval(() => setTick(value => value + 1), 120);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <Composer accounts={[account]} signatures={signatures} initialAccountId={account.id}
+    settings={{...settings}} onQueued={() => undefined} onClose={() => { state.closed = true; }}/>;
+}
 createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <Composer accounts={[account]} signatures={signatures} initialAccountId={account.id}
-      settings={settings} onQueued={() => undefined} onClose={() => { state.closed = true; }}/>
-  </React.StrictMode>
+  <React.StrictMode><ComposerHost /></React.StrictMode>
 );
