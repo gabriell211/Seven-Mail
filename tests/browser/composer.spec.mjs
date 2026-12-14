@@ -155,3 +155,43 @@ test("CC and CCO are optional and populated copy recipients cannot become hidden
   await expect(cc).toHaveCount(0);
   await expect(bcc).toHaveCount(0);
 });
+
+test("complete sentence keeps every typed character across autosave and parent refresh with image signature", async ({ page }) => {
+  await page.setViewportSize({ width: 870, height: 768 });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/tests/browser/composer.html?signature-image&parent-refresh");
+  const editor = page.getByRole("textbox", { name: "Corpo da mensagem" });
+  await expect(editor).toBeFocused();
+  const signature = page.getByLabel("Assinatura e histórico da mensagem");
+  await expect(signature.getByRole("img", { name: "Assinatura de teste" })).toBeVisible();
+  await editor.click({ position: { x: 26, y: 19 } });
+  const first = "Bom dia, segue o relatorio completo para sua analise.";
+  const second = " Agradeco a atencao e fico a disposicao.";
+  let typed = "";
+  async function typeAndVerify(sentence) {
+    for (const char of sentence) {
+      await page.keyboard.type(char, { delay: 45 });
+      typed += char;
+      const actual = await editor.evaluate(node => node.innerText.replace(/\u00a0/g, " ").trimEnd());
+      expect(actual, "Text after typing " + JSON.stringify(typed)).toBe(typed.trimEnd());
+      await expect(editor).toBeFocused();
+    }
+  }
+  await typeAndVerify(first);
+  await expect.poll(() => page.evaluate(() => window.composerTest.drafts.at(-1)?.payload.bodyText)).toBe(first + "\n\nAtenciosamente,\nEquipe Seven");
+  await expect(editor).toBeFocused();
+  await typeAndVerify(second);
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("Confirmação com acentuação: João, você está bem?");
+  await expect(editor).toContainText(first + second);
+  await expect(editor).toContainText("Confirmação com acentuação: João, você está bem?");
+  await expect(editor).toBeFocused();
+  const payload = await send(page);
+  expect(payload.bodyText).toContain(first + second);
+  expect(payload.bodyText).toContain("Confirmação com acentuação: João, você está bem?");
+  expect(payload.bodyText.match(/Equipe Seven/g)).toHaveLength(1);
+  expect(payload.bodyHtml.match(/data-seven-signature=/g)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
