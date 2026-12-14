@@ -71,7 +71,7 @@ function ComposerHost() {
     const timer = window.setInterval(() => setTick(value => value + 1), 120);
     return () => window.clearInterval(timer);
   }, []);
-  if (params.has("ai-draft") && !aiDraft) return <GeminiPanel accounts={[account]} initialAccountId={account.id}
+  if (params.has("ai-draft") && !aiDraft) return <GeminiPanel signatures={signatures} accounts={[account]} initialAccountId={account.id}
     composeOpen={false} onDraft={setAiDraft} onClose={noop} onSaveSignature={noopSaveSignature}
     onConnectionRequired={noop} onChangeKey={noop} preferencesRequest={0}/>;
   return <Composer accounts={[account]} signatures={signatures} initialAccountId={account.id} initialDraft={aiDraft}
