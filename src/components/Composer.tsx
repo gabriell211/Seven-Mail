@@ -852,27 +852,6 @@ export function Composer({
         </header>
 
         <div className="composer-content">
-        <div className="format-bar composer-toolbar" role="group" aria-label="Formatação da mensagem">
-            <button type="button" aria-label="Negrito" onClick={() => format("bold")}><b>B</b></button>
-            <button type="button" aria-label="Itálico" onClick={() => format("italic")}><i>I</i></button>
-            <button type="button" aria-label="Sublinhado" onClick={() => format("underline")}><u>U</u></button>
-            <button type="button" aria-label="Tachado" onClick={() => format("strikeThrough")}><s>S</s></button>
-            <span className="toolbar-separator" />
-            <button type="button" onClick={() => format("insertUnorderedList")}>• Lista</button>
-            <button type="button" onClick={() => format("insertOrderedList")}>1. Lista</button>
-            <button type="button" onClick={() => format("outdent")}>← Recuo</button>
-            <button type="button" onClick={() => format("indent")}>Recuo →</button>
-            <button type="button" onClick={() => format("justifyLeft")}>← Texto</button>
-            <button type="button" onClick={() => format("justifyCenter")}>↔ Texto</button>
-            <button type="button" onClick={() => format("justifyRight")}>Texto →</button>
-            <span className="toolbar-separator" />
-            <button type="button" onClick={() => void addLink()}>Link</button>
-            <button type="button" onClick={() => void pickInlineImage()}>Imagem</button>
-            <button type="button" onClick={insertTable}>Tabela</button>
-            <button type="button" onClick={insertEmoji}>Emoji</button>
-            <button type="button" onClick={insertMention}>@ Menção</button>
-            <button type="button" onClick={() => format("removeFormat")}>Limpar</button>
-        </div>
         <div className="composer-envelope">
           <button type="button" className="primary composer-send" disabled={!account || !draft.to.trim() || busy} onClick={() => void queueSend()}>
             <Icon name="send" size={22} /> {busy ? "Preparando..." : draft.sendAt ? "Agendar" : "Enviar"}
@@ -1032,6 +1011,30 @@ export function Composer({
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.smimeEncrypt)} onChange={(event)=>setDraft((current)=>({...current,smimeEncrypt:event.target.checked}))}/> Criptografar S/MIME</label>
             <label className="composer-mini-check" title="Exchange Online e clientes compatíveis respeitam esta política quando suportada pelo provedor"><input type="checkbox" checked={Boolean(draft.disallowReactions)} onChange={(event)=>setDraft((current)=>({...current,disallowReactions:event.target.checked}))}/> Bloquear reações</label>
               </div>
+            </details>
+            <details className="composer-advanced composer-format-menu">
+              <summary>Formatação</summary>
+              <div className="composer-format-options" role="group" aria-label="Formatação da mensagem">
+            <button type="button" aria-label="Negrito" onClick={() => format("bold")}><b>B</b></button>
+            <button type="button" aria-label="Itálico" onClick={() => format("italic")}><i>I</i></button>
+            <button type="button" aria-label="Sublinhado" onClick={() => format("underline")}><u>U</u></button>
+            <button type="button" aria-label="Tachado" onClick={() => format("strikeThrough")}><s>S</s></button>
+            
+            <button type="button" onClick={() => format("insertUnorderedList")}>• Lista</button>
+            <button type="button" onClick={() => format("insertOrderedList")}>1. Lista</button>
+            <button type="button" onClick={() => format("outdent")}>← Recuo</button>
+            <button type="button" onClick={() => format("indent")}>Recuo →</button>
+            <button type="button" onClick={() => format("justifyLeft")}>← Texto</button>
+            <button type="button" onClick={() => format("justifyCenter")}>↔ Texto</button>
+            <button type="button" onClick={() => format("justifyRight")}>Texto →</button>
+            
+            <button type="button" onClick={() => void addLink()}>Link</button>
+            <button type="button" onClick={() => void pickInlineImage()}>Imagem</button>
+            <button type="button" onClick={insertTable}>Tabela</button>
+            <button type="button" onClick={insertEmoji}>Emoji</button>
+            <button type="button" onClick={insertMention}>@ Menção</button>
+            <button type="button" onClick={() => format("removeFormat")}>Limpar</button>
+        </div>
             </details>
             <span className="send-delay">{settings.sendDelaySeconds > 0 ? `Desfazer por ${settings.sendDelaySeconds}s` : "Envio imediato"}</span>
           </div>
