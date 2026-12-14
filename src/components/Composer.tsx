@@ -213,6 +213,9 @@ export function Composer({
   const {messageHtml,footerHtml}=useMemo(()=>splitComposeHtml(draft.bodyHtml),[draft.bodyHtml]);
   const editorRef = useRef<HTMLDivElement>(null);
   const editorInitialized=useRef(false);
+  const composingRef=useRef(false);
+  const lastLocalMessageHtml=useRef<string|null>(null);
+  const safeFooterHtml=useMemo(()=>sanitizeOutgoingHtml(footerHtml),[footerHtml]);
   const editorSelection=useRef<Range|null>(null);
   const finishedRef = useRef(false);
   const closingRef=useRef(false);
@@ -314,10 +317,13 @@ export function Composer({
 
   useLayoutEffect(() => {
     const editor=editorRef.current;
-    if(draft.mode!=="rich"||!editor)return;
+    if(draft.mode!=="rich"||!editor||composingRef.current)return;
     // Give an empty editing host a real caret position in desktop webviews.
     const html=messageHtml||"<br>";
-    if(editor.innerHTML!==html){
+    // React renders the draft for persistence, but native input owns the live DOM.
+    // Never rewrite a locally produced snapshot (WebView2 may normalize its HTML).
+    if(lastLocalMessageHtml.current!==messageHtml&&editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html){
+      lastLocalMessageHtml.current=null;
       editor.innerHTML=html;
       editorSelection.current=null;
       if(document.activeElement===editor)placeComposeCaret(editor);
@@ -427,11 +433,12 @@ export function Composer({
 
   function syncEditor() {
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor||composingRef.current) return;
     rememberEditorSelection();
     // Capture the DOM now, not inside a deferred React state updater.
     const text=editor.innerText;
     const html=editor.innerHTML;
+    lastLocalMessageHtml.current=splitComposeHtml(html).messageHtml;
     setDraft(current=>{
       const {footerHtml}=splitComposeHtml(current.bodyHtml);
       return {...current,bodyHtml:html+footerHtml,
@@ -850,6 +857,10 @@ export function Composer({
         </header>
 
         <div className="composer-content">
+        <div className="composer-envelope">
+          <button type="button" className="primary composer-send" disabled={!account || !draft.to.trim() || busy} onClick={() => void queueSend()}>
+            <Icon name="send" size={22} /> {busy ? "Preparando..." : draft.sendAt ? "Agendar" : "Enviar"}
+          </button>
         <div className="compose-fields composer-fields">
           <label>
             <span>De</span>
@@ -884,44 +895,18 @@ export function Composer({
                 <em>{item.source==="ldap"?"Diretório":"Contato"}</em>
               </button>)}
             </div>}
-            <span className="recipient-toggles">
-              <button type="button" onClick={() => setShowCc((value) => !value)}>CC</button>
-              <button type="button" onClick={() => setShowBcc((value) => !value)}>CCO</button>
-            </span>
           </label>
-          {showCc && <label><span>CC</span><input value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="copia@dominio.com" /></label>}
-          {showBcc && <label><span>CCO</span><input value={draft.bcc} onChange={(event) => setDraft((current) => ({ ...current, bcc: event.target.value }))} placeholder="copia.oculta@dominio.com" /></label>}
+          {(showCc||Boolean(draft.cc.trim())) && <label><span>CC</span><input value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="copia@dominio.com" /></label>}
+          {(showBcc||Boolean(draft.bcc.trim())) && <label><span>CCO</span><input value={draft.bcc} onChange={(event) => setDraft((current) => ({ ...current, bcc: event.target.value }))} placeholder="copia.oculta@dominio.com" /></label>}
           <label>
             <span>Assunto</span>
             <input value={draft.subject} onChange={(event) => setDraft((current) => ({ ...current, subject: event.target.value }))} placeholder="Assunto" />
           </label>
         </div>
-
-        <div className="format-bar composer-toolbar">
-            <button type="button" aria-label="Negrito" onClick={() => format("bold")}><b>B</b></button>
-            <button type="button" aria-label="Itálico" onClick={() => format("italic")}><i>I</i></button>
-            <button type="button" aria-label="Sublinhado" onClick={() => format("underline")}><u>U</u></button>
-            <button type="button" aria-label="Tachado" onClick={() => format("strikeThrough")}><s>S</s></button>
-            <span className="toolbar-separator" />
-            <button type="button" onClick={() => format("insertUnorderedList")}>• Lista</button>
-            <button type="button" onClick={() => format("insertOrderedList")}>1. Lista</button>
-            <button type="button" onClick={() => format("outdent")}>← Recuo</button>
-            <button type="button" onClick={() => format("indent")}>Recuo →</button>
-            <button type="button" onClick={() => format("justifyLeft")}>← Texto</button>
-            <button type="button" onClick={() => format("justifyCenter")}>↔ Texto</button>
-            <button type="button" onClick={() => format("justifyRight")}>Texto →</button>
-            <span className="toolbar-separator" />
-            <button type="button" onClick={() => void addLink()}>Link</button>
-            <button type="button" onClick={() => void pickInlineImage()}>Imagem</button>
-            <button type="button" onClick={insertTable}>Tabela</button>
-            <button type="button" onClick={insertEmoji}>Emoji</button>
-            <button type="button" onClick={insertMention}>@ Menção</button>
-            <button type="button" onClick={() => format("removeFormat")}>Limpar</button>
         </div>
 
-        
-          <div className={`composer-editor-shell${footerHtml?" has-managed-footer":""}`}>
-          {(!messageHtml||messageHtml==="<br>"||messageHtml==="<div><br></div><div><br></div>")&&<span className="composer-editor-placeholder" aria-hidden="true">Escreva sua mensagem...</span>}
+          <div className={`composer-editor-shell${footerHtml?" has-managed-footer":""}`} onMouseDown={(event)=>{if(event.target===event.currentTarget){event.preventDefault();focusMessageEditor();}}}>
+          <span className="composer-editor-placeholder" hidden={Boolean(messageHtml&&messageHtml!=="<br>"&&messageHtml!=="<div><br></div><div><br></div>")} aria-hidden="true">Escreva sua mensagem...</span>
           <div
             ref={editorRef}
             className="editor rich-editor"
@@ -936,13 +921,15 @@ export function Composer({
             aria-label="Corpo da mensagem"
             aria-multiline="true"
             aria-placeholder="Escreva sua mensagem..."
+            onFocus={()=>setRecipientSuggestionsOpen(false)}
             onInput={syncEditor}
-            onCompositionEnd={syncEditor}
+            onCompositionStart={()=>{composingRef.current=true;}}
+            onCompositionEnd={()=>{composingRef.current=false;syncEditor();}}
             onBlur={rememberEditorSelection}
             onMouseUp={rememberEditorSelection}
             onKeyUp={rememberEditorSelection}
           />
-          {footerHtml&&<div className="composer-managed-footer" aria-label="Assinatura e histórico da mensagem" dangerouslySetInnerHTML={{__html:sanitizeOutgoingHtml(footerHtml)}}/>}
+          {footerHtml&&<div className="composer-managed-footer" aria-label="Assinatura e histórico da mensagem" dangerouslySetInnerHTML={{__html:safeFooterHtml}}/>}
           </div>
 
 
@@ -1010,25 +997,53 @@ export function Composer({
           <div className="composer-options" role="group" aria-label="Opções de envio">
             <button className="icon-button attachment-button" title="Anexar arquivo" onClick={() => void pickAttachments()}><Icon name="paperclip" /></button>
             <button className={dictating?"icon-button active":"icon-button"} title={dictating?"Parar ditado":"Ditado por voz"} onClick={toggleDictation}><Icon name="mic"/></button>
+            <details className="composer-advanced">
+              <summary>Mais opções</summary>
+              <div className="composer-advanced-options">
+                <label className="composer-mini-check" title="Remova os endereços antes de ocultar o campo"><input type="checkbox" checked={showCc||Boolean(draft.cc.trim())} disabled={Boolean(draft.cc.trim())} onChange={(event)=>setShowCc(event.target.checked)}/> Mostrar CC</label>
+                <label className="composer-mini-check" title="Remova os endereços antes de ocultar o campo"><input type="checkbox" checked={showBcc||Boolean(draft.bcc.trim())} disabled={Boolean(draft.bcc.trim())} onChange={(event)=>setShowBcc(event.target.checked)}/> Mostrar CCO</label>
             {accountSignatures.length > 0 && <select className="signature-picker" aria-label="Inserir assinatura" defaultValue="" onChange={(event) => { if (event.target.value) insertSignature(event.target.value); event.currentTarget.value = ""; }}><option value="">Assinatura</option>{accountSignatures.map((signature) => <option key={signature.id} value={signature.id}>{signature.name}{signature.isDefault ? " · padrão" : ""}</option>)}</select>}
             {templates.length>0&&<select className="signature-picker" aria-label="Aplicar modelo" defaultValue="" onChange={(event)=>{if(event.target.value)useTemplate(event.target.value);event.currentTarget.value="";}}><option value="">Modelo</option>{templates.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
             {contentBlocks.length>0&&<select className="signature-picker" aria-label="Inserir bloco" defaultValue="" onChange={(event)=>{if(event.target.value)insertContentBlock(event.target.value);event.currentTarget.value="";}}><option value="">Bloco</option>{contentBlocks.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
             <select className="signature-picker" value={draft.priority??"normal"} onChange={(event)=>setDraft((current)=>({...current,priority:event.target.value as ComposeDraft["priority"]}))} aria-label="Prioridade"><option value="low">Baixa</option><option value="normal">Normal</option><option value="high">Alta</option></select>
+            <button className={showSchedule ? "ghost active" : "ghost"} onClick={() => setShowSchedule((value) => !value)}><Icon name="clock" size={15} /> Programar</button>
+            <button className={showMerge?"ghost active":"ghost"} onClick={()=>setShowMerge((value)=>!value)}><Icon name="people" size={15}/> Mala direta</button>
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.requestReadReceipt)} onChange={(event)=>setDraft((current)=>({...current,requestReadReceipt:event.target.checked}))}/> Recibo leitura</label>
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.requestDeliveryReceipt)} onChange={(event)=>setDraft((current)=>({...current,requestDeliveryReceipt:event.target.checked}))}/> Recibo entrega</label>
             <label className="composer-mini-check"><input type="checkbox" disabled={!smimeIdentity} checked={Boolean(draft.smimeSign)} onChange={(event)=>setDraft((current)=>({...current,smimeSign:event.target.checked}))}/> Assinar S/MIME</label>
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.smimeEncrypt)} onChange={(event)=>setDraft((current)=>({...current,smimeEncrypt:event.target.checked}))}/> Criptografar S/MIME</label>
             <label className="composer-mini-check" title="Exchange Online e clientes compatíveis respeitam esta política quando suportada pelo provedor"><input type="checkbox" checked={Boolean(draft.disallowReactions)} onChange={(event)=>setDraft((current)=>({...current,disallowReactions:event.target.checked}))}/> Bloquear reações</label>
-            <button className={showSchedule ? "ghost active" : "ghost"} onClick={() => setShowSchedule((value) => !value)}><Icon name="clock" size={15} /> Programar</button>
-            <button className={showMerge?"ghost active":"ghost"} onClick={()=>setShowMerge((value)=>!value)}><Icon name="people" size={15}/> Mala direta</button>
+              </div>
+            <details className="composer-format-menu">
+              <summary>Formatação</summary>
+              <div className="composer-format-options" role="group" aria-label="Formatação da mensagem">
+            <button type="button" aria-label="Negrito" onClick={() => format("bold")}><b>B</b></button>
+            <button type="button" aria-label="Itálico" onClick={() => format("italic")}><i>I</i></button>
+            <button type="button" aria-label="Sublinhado" onClick={() => format("underline")}><u>U</u></button>
+            <button type="button" aria-label="Tachado" onClick={() => format("strikeThrough")}><s>S</s></button>
+            
+            <button type="button" onClick={() => format("insertUnorderedList")}>• Lista</button>
+            <button type="button" onClick={() => format("insertOrderedList")}>1. Lista</button>
+            <button type="button" onClick={() => format("outdent")}>← Recuo</button>
+            <button type="button" onClick={() => format("indent")}>Recuo →</button>
+            <button type="button" onClick={() => format("justifyLeft")}>← Texto</button>
+            <button type="button" onClick={() => format("justifyCenter")}>↔ Texto</button>
+            <button type="button" onClick={() => format("justifyRight")}>Texto →</button>
+            
+            <button type="button" onClick={() => void addLink()}>Link</button>
+            <button type="button" onClick={() => void pickInlineImage()}>Imagem</button>
+            <button type="button" onClick={insertTable}>Tabela</button>
+            <button type="button" onClick={insertEmoji}>Emoji</button>
+            <button type="button" onClick={insertMention}>@ Menção</button>
+            <button type="button" onClick={() => format("removeFormat")}>Limpar</button>
+        </div>
+            </details>
             <span className="send-delay">{settings.sendDelaySeconds > 0 ? `Desfazer por ${settings.sendDelaySeconds}s` : "Envio imediato"}</span>
+            </details>
           </div>
           <div className="composer-actions" role="group" aria-label="Ações da mensagem">
             <button className="danger-ghost" onClick={() => void discard()}>Descartar</button>
             <button className="secondary" disabled={busy} onClick={()=>void saveAndClose()}>Salvar e fechar</button>
-            <button className="primary" disabled={!account || !draft.to.trim() || busy} onClick={() => void queueSend()}>
-              <Icon name="send" size={15} /> {busy ? "Preparando..." : draft.sendAt ? "Agendar" : "Enviar"}
-            </button>
           </div>
         </footer>
       </section>

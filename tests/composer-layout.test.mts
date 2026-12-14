@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const composer=readFileSync(new URL("../src/components/Composer.tsx",import.meta.url),"utf8");
 const css=readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
-test("composer keeps send and close in a separate footer outside scrolling content",()=>{
+test("composer places send beside recipients and keeps draft actions in a separate footer",()=>{
   assert.match(composer,/className="composer-content"[\s\S]*className="form-error composer-error"[\s\S]*<\/div>\s*<footer className="compose-footer composer-footer">/);
-  assert.match(composer,/className="composer-actions"[\s\S]*onClick=\{\(\)=>void saveAndClose\(\)\}[\s\S]*queueSend\(\)/);
+  assert.match(composer,/className="composer-envelope"\s*>\s*<button[^>]*className="primary composer-send"[\s\S]*?onClick=\{\(\) => void queueSend\(\)\}[\s\S]*?className="compose-fields composer-fields"/);
+  assert.match(composer,/className="composer-actions"[\s\S]*?onClick=\{\(\) => void discard\(\)\}[\s\S]*?onClick=\{\(\)=>void saveAndClose\(\)\}/);
+  assert.equal((composer.match(/onClick=\{\(\) => void queueSend\(\)\}/g)??[]).length,1);
+  assert.match(css,/\.composer-envelope\{[^}]*grid-template-columns:88px minmax\(0,1fr\)/);
   assert.match(css,/\.composer-pro\{[^}]*grid-template-columns:minmax\(0,1fr\)[^}]*grid-template-rows:auto minmax\(0,1fr\) auto/);
   assert.match(css,/\.composer-content\{[^}]*min-height:0;overflow:auto/);
   assert.match(css,/\.composer-footer>\.composer-options\{[^}]*flex-wrap:wrap[^}]*overflow:auto/);
@@ -30,7 +33,13 @@ test("empty composer keeps a native editing position and isolates keyboard event
   assert.ok(composer.includes('const html=messageHtml||"<br>"'));
   assert.ok(composer.includes('contentEditable={true}'));
   assert.ok(composer.includes('onKeyDown={(event)=>event.stopPropagation()}'));
-  assert.ok(composer.includes('onCompositionEnd={syncEditor}'));
+  assert.ok(composer.includes('onCompositionStart={()=>{composingRef.current=true;}}'));
+  assert.ok(composer.includes('onCompositionEnd={()=>{composingRef.current=false;syncEditor();}}'));
+  assert.ok(composer.includes('if(draft.mode!=="rich"||!editor||composingRef.current)return;'));
+  assert.ok(composer.includes('if (!editor||composingRef.current) return;'));
+  assert.ok(composer.includes('if(lastLocalMessageHtml.current!==messageHtml&&editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html)'));
+  assert.ok(composer.includes('lastLocalMessageHtml.current=splitComposeHtml(html).messageHtml;'));
+  assert.match(composer,/className="composer-editor-placeholder" hidden=\{/);
   assert.match(composer,/className="composer-editor-placeholder"[\s\S]*ref=\{editorRef\}/);
   assert.match(css,/\.composer-editor-placeholder\{[^}]*pointer-events:none/);
   assert.match(css,/\.composer-editor-shell\{[^}]*min-height:140px/);
