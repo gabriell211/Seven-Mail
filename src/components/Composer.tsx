@@ -996,23 +996,22 @@ export function Composer({
           <div className="composer-options" role="group" aria-label="Opções de envio">
             <button className="icon-button attachment-button" title="Anexar arquivo" onClick={() => void pickAttachments()}><Icon name="paperclip" /></button>
             <button className={dictating?"icon-button active":"icon-button"} title={dictating?"Parar ditado":"Ditado por voz"} onClick={toggleDictation}><Icon name="mic"/></button>
+            <details className="composer-advanced">
+              <summary>Mais opções</summary>
+              <div className="composer-advanced-options">
             {accountSignatures.length > 0 && <select className="signature-picker" aria-label="Inserir assinatura" defaultValue="" onChange={(event) => { if (event.target.value) insertSignature(event.target.value); event.currentTarget.value = ""; }}><option value="">Assinatura</option>{accountSignatures.map((signature) => <option key={signature.id} value={signature.id}>{signature.name}{signature.isDefault ? " · padrão" : ""}</option>)}</select>}
             {templates.length>0&&<select className="signature-picker" aria-label="Aplicar modelo" defaultValue="" onChange={(event)=>{if(event.target.value)useTemplate(event.target.value);event.currentTarget.value="";}}><option value="">Modelo</option>{templates.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
             {contentBlocks.length>0&&<select className="signature-picker" aria-label="Inserir bloco" defaultValue="" onChange={(event)=>{if(event.target.value)insertContentBlock(event.target.value);event.currentTarget.value="";}}><option value="">Bloco</option>{contentBlocks.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select>}
             <select className="signature-picker" value={draft.priority??"normal"} onChange={(event)=>setDraft((current)=>({...current,priority:event.target.value as ComposeDraft["priority"]}))} aria-label="Prioridade"><option value="low">Baixa</option><option value="normal">Normal</option><option value="high">Alta</option></select>
             <button className={showSchedule ? "ghost active" : "ghost"} onClick={() => setShowSchedule((value) => !value)}><Icon name="clock" size={15} /> Programar</button>
             <button className={showMerge?"ghost active":"ghost"} onClick={()=>setShowMerge((value)=>!value)}><Icon name="people" size={15}/> Mala direta</button>
-            <details className="composer-advanced">
-              <summary>Mais opções</summary>
-              <div className="composer-advanced-options">
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.requestReadReceipt)} onChange={(event)=>setDraft((current)=>({...current,requestReadReceipt:event.target.checked}))}/> Recibo leitura</label>
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.requestDeliveryReceipt)} onChange={(event)=>setDraft((current)=>({...current,requestDeliveryReceipt:event.target.checked}))}/> Recibo entrega</label>
             <label className="composer-mini-check"><input type="checkbox" disabled={!smimeIdentity} checked={Boolean(draft.smimeSign)} onChange={(event)=>setDraft((current)=>({...current,smimeSign:event.target.checked}))}/> Assinar S/MIME</label>
             <label className="composer-mini-check"><input type="checkbox" checked={Boolean(draft.smimeEncrypt)} onChange={(event)=>setDraft((current)=>({...current,smimeEncrypt:event.target.checked}))}/> Criptografar S/MIME</label>
             <label className="composer-mini-check" title="Exchange Online e clientes compatíveis respeitam esta política quando suportada pelo provedor"><input type="checkbox" checked={Boolean(draft.disallowReactions)} onChange={(event)=>setDraft((current)=>({...current,disallowReactions:event.target.checked}))}/> Bloquear reações</label>
               </div>
-            </details>
-            <details className="composer-advanced composer-format-menu">
+            <details className="composer-format-menu">
               <summary>Formatação</summary>
               <div className="composer-format-options" role="group" aria-label="Formatação da mensagem">
             <button type="button" aria-label="Negrito" onClick={() => format("bold")}><b>B</b></button>
@@ -1037,6 +1036,7 @@ export function Composer({
         </div>
             </details>
             <span className="send-delay">{settings.sendDelaySeconds > 0 ? `Desfazer por ${settings.sendDelaySeconds}s` : "Envio imediato"}</span>
+            </details>
           </div>
           <div className="composer-actions" role="group" aria-label="Ações da mensagem">
             <button className="danger-ghost" onClick={() => void discard()}>Descartar</button>
