@@ -30,15 +30,16 @@ test("draft close awaits the final save and prevents late autosave after discard
 });
 
 test("empty composer keeps a native editing position and isolates keyboard events",()=>{
-  assert.ok(composer.includes('const html=messageHtml||"<br>"'));
+  assert.match(composer,/className="editor manual-editor"\s*value=\{manualText\?\?""\}/);
+  assert.ok(composer.includes('onChange={event=>syncManualEditor(event.currentTarget.value)}'));
   assert.ok(composer.includes('contentEditable={true}'));
   assert.ok(composer.includes('onKeyDown={(event)=>event.stopPropagation()}'));
   assert.ok(composer.includes('onCompositionStart={()=>{composingRef.current=true;}}'));
   assert.ok(composer.includes('onCompositionEnd={()=>{composingRef.current=false;syncEditor();}}'));
-  assert.ok(composer.includes('if(draft.mode!=="rich"||!editor||composingRef.current)return;'));
+  assert.ok(composer.includes('if(!editor||composingRef.current)return;'));
   assert.ok(composer.includes('if (!editor||composingRef.current) return;'));
-  assert.ok(composer.includes('if(lastLocalMessageHtml.current!==messageHtml&&editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html)'));
-  assert.ok(composer.includes('lastLocalMessageHtml.current=splitComposeHtml(html).messageHtml;'));
+  assert.ok(composer.includes('if(!mounted&&lastAppliedRichRevision.current===richHtmlRevision)return;'));
+  assert.ok(!composer.includes('lastLocalMessageHtml'));
   assert.match(composer,/className="composer-editor-placeholder" hidden=\{/);
   assert.match(composer,/className="composer-editor-placeholder"[\s\S]*ref=\{editorRef\}/);
   assert.match(css,/\.composer-editor-placeholder\{[^}]*pointer-events:none/);
