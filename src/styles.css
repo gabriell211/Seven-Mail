@@ -1493,8 +1493,10 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
 .composer-envelope .recipient-toggles button{font-size:11px}
 .composer-envelope .composer-from-row{grid-template-columns:minmax(0,.7fr) minmax(0,1fr)}
 .composer-pro .composer-editor-shell{flex:1 1 220px;min-height:168px;flex-direction:column;overflow:auto;background:#fff;color:#202124;cursor:text}
-.composer-pro .composer-editor-shell>.rich-editor{flex:1 0 auto;min-height:104px;padding:16px 24px;font-size:14px;line-height:1.55;color:inherit;background:transparent;caret-color:#202124;overflow:visible;user-select:text;-webkit-user-select:text}
-.composer-pro .composer-editor-shell.has-managed-footer>.rich-editor{flex:0 0 auto;min-height:76px;padding-bottom:4px}
+.composer-pro .composer-editor-shell>:is(.rich-editor,.manual-editor){flex:1 0 auto;min-height:104px;padding:16px 24px;font-size:14px;line-height:1.55;color:inherit;background:transparent;caret-color:#202124;overflow:visible;user-select:text;-webkit-user-select:text}
+.composer-pro .composer-editor-shell.has-managed-footer>:is(.rich-editor,.manual-editor){flex:0 0 auto;min-height:76px;padding-bottom:4px}
+.composer-pro .composer-editor-shell>.manual-editor{border:0;border-radius:0;resize:none;outline:none;font-family:inherit;white-space:pre-wrap;overflow:auto;field-sizing:content}
+.composer-pro .composer-editor-shell>.manual-editor::placeholder{color:#777;opacity:1}
 .composer-pro .composer-editor-placeholder{top:16px;left:24px;right:24px;color:#777}
 .composer-pro .composer-managed-footer{padding:0 24px 24px;color:inherit;cursor:default}
 .composer-pro .composer-managed-footer [data-seven-signature] img{max-width:min(100%,580px);height:auto}
@@ -1512,7 +1514,7 @@ button,input,textarea,select{font:inherit}button{border:0;color:inherit;cursor:p
   .composer-envelope{grid-template-columns:64px minmax(0,1fr);gap:8px;padding:8px 10px}
   .composer-envelope .composer-fields label{grid-template-columns:44px minmax(0,1fr) auto;gap:4px}
   .composer-envelope .composer-from-row{grid-template-columns:1fr}
-  .composer-pro .composer-editor-shell>.rich-editor,.composer-pro .composer-managed-footer{padding-inline:16px}
+  .composer-pro .composer-editor-shell>:is(.rich-editor,.manual-editor),.composer-pro .composer-managed-footer{padding-inline:16px}
   .composer-pro .composer-editor-placeholder{left:16px;right:16px}
 }
 
