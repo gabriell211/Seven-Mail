@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import "./styles.css";
+import "./startup-recovery.css";
 import { applyTheme, savedTheme } from "./lib/theme";
 import { startDesktopLayout } from "./lib/desktop-layout-native";
 import { applyAccent, savedAccent } from "./lib/accent-theme";
@@ -39,7 +40,7 @@ function StartupGate(){
           timer=setTimeout(check,200);
           return;
         }
-        if(result==="ready"||Object.hasOwn(recoveryMessages,result)){
+        if(result==="ready"||Object.prototype.hasOwnProperty.call(recoveryMessages,result)){
           setStatus(result as StartupStatus);
         }else{
           setStatus("unavailable");
