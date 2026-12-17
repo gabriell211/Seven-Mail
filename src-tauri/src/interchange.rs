@@ -2,15 +2,21 @@ use crate::{local_crypto, models::{AccountProfile, MailAddress, MailAttachmentIn
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use mail_parser::{MessageParser, MimeHeaders};
 use msg_parser::Outlook;
-use std::{fs, io::{Cursor, Read}, path::Path, rc::Rc};
+use std::{fs, io::{Cursor, Read, Seek, SeekFrom}, path::Path, rc::Rc};
 
 use outlook_pst::{
     ltp::prop_context::PropertyValue,
-    messaging::{folder::Folder as PstFolder, message::Message as PstMessage},
+    messaging::{
+        attachment::{AnsiAttachment, Attachment, AttachmentData, UnicodeAttachment},
+        folder::Folder as PstFolder,
+        message::{AnsiMessage, Message as PstMessage, UnicodeMessage},
+        store::{AnsiStore, Store, UnicodeStore},
+    },
     ndb::node_id::NodeId,
+    AnsiPstFile, UnicodePstFile,
 };
 #[cfg(test)]
-use outlook_pst::{UnicodePstFile, UnicodePstMessage, UnicodePstRecipient, UnicodePstRecipientType};
+use outlook_pst_rw::{UnicodePstFile as WritablePstFile, UnicodePstMessage, UnicodePstRecipient, UnicodePstRecipientType};
 
 const MAX_TEXT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_EML_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -1168,28 +1174,230 @@ fn pst_workspace_item(
         updated_at: chrono::Utc::now().to_rfc3339(), deleted_at: None }))
 }
 
+// The archive reader owns a read-only handle, including for legacy PST files.
+// The native OST reader needs the concrete message type to access attachments.
+enum OutlookArchive {
+    Ansi(Rc<AnsiStore>),
+    Unicode(Rc<UnicodeStore>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveFormat { Pst, Ost }
+
+impl ArchiveFormat {
+    fn name(self) -> &'static str {
+        match self { Self::Pst => "pst", Self::Ost => "ost" }
+    }
+}
+
+fn archive_header(header: &[u8]) -> Result<(ArchiveFormat, bool), String> {
+    if header.len() < 14 || &header[..4] != b"!BDN" {
+        return Err("Arquivo inválido ou incompleto: selecione um PST ou OST do Outlook.".into());
+    }
+    let client = &header[8..10];
+    let version = u16::from_le_bytes([header[10], header[11]]);
+    let format = match (client, version) {
+        (b"SO", _) | (b"SM", 36) => ArchiveFormat::Ost,
+        (b"SM", _) => ArchiveFormat::Pst,
+        _ => return Err("Identificação de arquivo Outlook não reconhecida.".into()),
+    };
+    match version {
+        14 | 15 => Ok((format, false)),
+        23 | 36 => Ok((format, true)),
+        _ => Err(format!("Versão de arquivo Outlook ainda não suportada: {version}.")),
+    }
+}
+
+impl OutlookArchive {
+    fn open(path: &Path) -> Result<(Self, ArchiveFormat), String> {
+        let mut reader = fs::File::open(path).map_err(|e| format!("Não foi possível abrir o arquivo Outlook: {e}"))?;
+        let mut header = [0u8; 14];
+        reader.read_exact(&mut header).map_err(|_| "Cabeçalho PST/OST incompleto.".to_string())?;
+        let (format, unicode) = archive_header(&header)?;
+        reader.seek(SeekFrom::Start(0)).map_err(|e| format!("Falha ao ler arquivo Outlook: {e}"))?;
+        let archive = if unicode {
+            let file = UnicodePstFile::read_from(Box::new(reader)).map_err(|e| format!("Não foi possível interpretar o arquivo Outlook: {e}"))?;
+            Self::Unicode(UnicodeStore::read(Rc::new(file)).map_err(|e| format!("Não foi possível abrir a caixa Outlook: {e}"))?)
+        } else {
+            let file = AnsiPstFile::read_from(Box::new(reader)).map_err(|e| format!("Não foi possível interpretar o arquivo Outlook: {e}"))?;
+            Self::Ansi(AnsiStore::read(Rc::new(file)).map_err(|e| format!("Não foi possível abrir a caixa Outlook: {e}"))?)
+        };
+        Ok((archive, format))
+    }
+
+    fn store(&self) -> Rc<dyn Store> {
+        match self { Self::Ansi(store) => store.clone(), Self::Unicode(store) => store.clone() }
+    }
+
+    fn attachments(&self, node: NodeId) -> Result<(Vec<ArchiveAttachment>, usize), String> {
+        // Only by-value attachments can be reconstructed faithfully here.
+        // Embedded messages, references and unavailable offline data are reported.
+        macro_rules! read_attachments {
+            ($store:expr, $message:ty, $attachment:ty) => {{
+                let entry = $store.properties().make_entry_id(node).map_err(|e| e.to_string())?;
+                let message = <$message>::read($store.clone(), &entry, None).map_err(|e| e.to_string())?;
+                let mut attachments = Vec::new();
+                let mut unavailable = 0;
+                let mut total_bytes = 0usize;
+                if let Some(table) = message.attachment_table() {
+                    for row in table.rows_matrix() {
+                        let attachment = match <$attachment>::read(message.clone(), NodeId::from(u32::from(row.id())), None) {
+                            Ok(value) => value,
+                            Err(_) => { unavailable += 1; continue; }
+                        };
+                        let Some(AttachmentData::Binary(data)) = attachment.data() else {
+                            unavailable += 1;
+                            continue;
+                        };
+                        let bytes = data.buffer();
+                        if bytes.len() > MAX_EML_FILE_BYTES as usize || total_bytes.saturating_add(bytes.len()) > MAX_EML_FILE_BYTES as usize {
+                            unavailable += 1;
+                            continue;
+                        }
+                        total_bytes += bytes.len();
+                        let props = attachment.properties();
+                        let name = pst_property_text(props.get(0x3707))
+                            .or_else(|| pst_property_text(props.get(0x3704)))
+                            .or_else(|| pst_property_text(props.get(0x3001)))
+                            .unwrap_or_else(|| "anexo".into());
+                        let name = safe_attachment_name(&name, attachments.len());
+                        let content_id = pst_property_text(props.get(0x3712)).and_then(|id| {
+                            let id = id.trim().trim_matches(['<', '>']);
+                            (!id.is_empty() && id.len() <= 200 && id.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b'"'))).then(|| id.to_owned())
+                        });
+                        attachments.push(ArchiveAttachment { name, content_id, bytes: bytes.to_vec() });
+                    }
+                }
+                Ok((attachments, unavailable))
+            }};
+        }
+        match self {
+            Self::Ansi(store) => read_attachments!(store, AnsiMessage, AnsiAttachment),
+            Self::Unicode(store) => read_attachments!(store, UnicodeMessage, UnicodeAttachment),
+        }
+    }
+}
+
+struct ArchiveAttachment {
+    name: String,
+    content_id: Option<String>,
+    bytes: Vec<u8>,
+}
+
+fn archive_html(value: Option<&PropertyValue>) -> Option<String> {
+    match value {
+        Some(PropertyValue::Binary(data)) => Some(String::from_utf8_lossy(data.buffer()).trim_end_matches('\0').to_owned()),
+        _ => pst_property_text(value),
+    }
+}
+
+// Reconstruct a local EML for the existing attachment viewer/exporter.
+// Untrusted metadata is encoded, never interpolated as raw MIME headers.
+fn archive_mime(subject: &str, sender: &str, recipients: &PstRecipients, date: &str, body_text: Option<&str>, body_html: Option<&str>, attachments: &[ArchiveAttachment]) -> Vec<u8> {
+    fn encoded_header(value: &str) -> String {
+        // Fold encoded words at UTF-8 character boundaries.
+        let mut words = Vec::new();
+        let mut chunk = String::new();
+        for c in value.chars().filter(|c| !c.is_control()) {
+            if chunk.len() + c.len_utf8() > 36 {
+                words.push(format!("=?UTF-8?B?{}?=", BASE64.encode(chunk.as_bytes())));
+                chunk.clear();
+            }
+            chunk.push(c);
+        }
+        if !chunk.is_empty() { words.push(format!("=?UTF-8?B?{}?=", BASE64.encode(chunk.as_bytes()))); }
+        words.join("\r\n ")
+    }
+    fn safe_email(value: &str) -> Option<&str> {
+        (value.contains('@') && value.len() <= 254 && value.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b',' | b';' | b'"' | b'(' | b')' | b'\\'))).then_some(value)
+    }
+    fn base64_part(out: &mut String, bytes: &[u8]) {
+        let encoded = BASE64.encode(bytes);
+        for line in encoded.as_bytes().chunks(76) {
+            // Base64 output is ASCII.
+            out.push_str(std::str::from_utf8(line).unwrap());
+            out.push_str("\r\n");
+        }
+    }
+    fn percent_name(name: &str) -> String {
+        name.bytes().map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+                (b as char).to_string()
+            } else { format!("%{b:02X}") }
+        }).collect::<Vec<_>>().concat()
+    }
+    let boundary = format!("seven-{}", uuid::Uuid::new_v4());
+    let alternative = format!("{boundary}-alternative");
+    let mut out = format!("Subject: {}\r\nFrom: <{}>\r\n", encoded_header(subject), safe_email(sender).unwrap_or("desconhecido@localhost"));
+    if let Ok(date) = chrono::DateTime::parse_from_rfc3339(date) { out.push_str(&format!("Date: {}\r\n", date.to_rfc2822())); }
+    for (label, addresses) in [("To", &recipients.to), ("Cc", &recipients.cc), ("Bcc", &recipients.bcc)] {
+        let emails = addresses.iter().filter_map(|a| safe_email(&a.email)).map(|email| format!("<{email}>")).collect::<Vec<_>>();
+        if !emails.is_empty() { out.push_str(&format!("{label}: {}\r\n", emails.join(",\r\n "))); }
+    }
+    out.push_str(&format!("MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\nContent-Type: multipart/alternative; boundary=\"{alternative}\"\r\n\r\n"));
+    for (kind, value) in [("plain", Some(body_text.unwrap_or(""))), ("html", body_html)] {
+        if let Some(value) = value {
+            out.push_str(&format!("--{alternative}\r\nContent-Type: text/{kind}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"));
+            base64_part(&mut out, value.as_bytes());
+        }
+    }
+    out.push_str(&format!("--{alternative}--\r\n"));
+    for attachment in attachments {
+        let name = percent_name(&attachment.name);
+        let disposition = if attachment.content_id.is_some() { "inline" } else { "attachment" };
+        // Prefer the safe filename extension over untrusted MAPI MIME headers.
+        let mime = match Path::new(&attachment.name).extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+            "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif",
+            "webp" => "image/webp", "pdf" => "application/pdf", _ => "application/octet-stream",
+        };
+        out.push_str(&format!("--{boundary}\r\nContent-Type: {mime}\r\nContent-Disposition: {disposition}; filename*=UTF-8''{name}\r\nContent-Transfer-Encoding: base64\r\n"));
+        if let Some(id) = &attachment.content_id { out.push_str(&format!("Content-ID: <{id}>\r\n")); }
+        out.push_str("\r\n");
+        base64_part(&mut out, &attachment.bytes);
+    }
+    out.push_str(&format!("--{boundary}--\r\n"));
+    out.into_bytes()
+}
+
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveImportReport {
+    pub format: String,
+    pub imported: usize,
+    pub skipped_items: usize,
+    pub skipped_folders: usize,
+    pub unavailable_attachments: usize,
+    pub named_properties_unavailable: bool,
+}
+
 fn import_pst_folder(
     paths: &AppPaths,
     account: &AccountProfile,
+    archive: &OutlookArchive,
+    format: ArchiveFormat,
     folder: Rc<dyn PstFolder>,
     parent_label: Option<&str>,
     named: &PstNamedIds,
     existing_categories: &mut std::collections::BTreeSet<String>,
-) -> Result<usize, String> {
+    report: &mut ArchiveImportReport,
+    visited: &mut std::collections::BTreeSet<u32>,
+    depth: usize,
+) -> Result<(), String> {
+    if depth >= 128 { report.skipped_folders += 1; return Ok(()); }
     let label = folder
         .properties()
         .display_name()
         .map(|value| value.to_string())
-        .unwrap_or_else(|_| "PST".to_string());
+        .unwrap_or_else(|_| format.name().to_uppercase());
     let full_label = parent_label
         .filter(|value| !value.trim().is_empty())
         .map(|parent| format!("{parent}/{label}"))
-        .unwrap_or_else(|| label.clone());
+        .unwrap_or_else(|| format!("Importado {}/{}", format.name().to_uppercase(), label));
 
-    let mut imported = 0usize;
     if let Some(contents) = folder.contents_table() {
         for row in contents.rows_matrix() {
             let node = NodeId::from(u32::from(row.id()));
+            let item_result = (|| -> Result<(), String> {
             let entry_id = folder
                 .store()
                 .properties()
@@ -1203,8 +1411,7 @@ fn import_pst_folder(
             if let Some(document) = pst_workspace_item(message.as_ref(), named, account, &full_label, &categories)? {
                 pst_register_categories(paths, &categories, existing_categories)?;
                 crate::workspace::upsert(paths, document)?;
-                imported += 1;
-                continue;
+                return Ok(());
             }
             pst_register_categories(paths, &categories, existing_categories)?;
             let properties = message.properties();
@@ -1213,7 +1420,7 @@ fn import_pst_folder(
                 .filter(|value| !value.trim().is_empty())
                 .unwrap_or_else(|| "(sem assunto)".to_string());
             let body_text = pst_property_text(properties.get(0x1000));
-            let body_html = pst_property_text(properties.get(0x1013));
+            let body_html = archive_html(properties.get(0x1013));
             let preview = body_text
                 .as_deref()
                 .or(body_html.as_deref())
@@ -1231,8 +1438,16 @@ fn import_pst_folder(
             let flags = pst_integer(properties.get(0x0E07)).unwrap_or(0);
             let flag_status = pst_integer(properties.get(0x1090));
             let importance = pst_integer(properties.get(0x0017));
+            let (attachments, unavailable) = if message.attachment_table().is_some() {
+                archive.attachments(NodeId::from(u32::from(row.id()))).unwrap_or_else(|_| (Vec::new(), 1))
+            } else { (Vec::new(), 0) };
+            report.unavailable_attachments += unavailable;
+            let raw = archive_mime(&subject, &sender_email, &recipients, &received_at, body_text.as_deref(), body_html.as_deref(), &attachments);
+            let parsed = MessageParser::default().parse(&raw);
+            let attachment_names = parsed.as_ref().map(visible_attachment_names).unwrap_or_default();
+            let body_html = parsed.as_ref().and_then(body_html_with_inline_images).or(body_html);
             let local = MailMessage {
-                id: format!("{}-pst-{}", account.id, uuid::Uuid::new_v4()),
+                id: format!("{}-{}-{}", account.id, format.name(), uuid::Uuid::new_v4()),
                 account_id: account.id.clone(),
                 remote_id: None,
                 remote_folder: None,
@@ -1247,75 +1462,80 @@ fn import_pst_folder(
                 is_read: flags & 1 != 0,
                 is_flagged: flag_status == Some(2),
                 is_pinned: false,
-                has_attachments: message.attachment_table().is_some(),
+                has_attachments: unavailable > 0 || !attachment_names.is_empty(),
                 body_html,
                 body_text,
                 categories,
                 applied_rule_ids: Vec::new(),
-                size_bytes: None,
-                attachment_names: Vec::new(),
+                size_bytes: Some(raw.len() as u64),
+                attachment_names,
                 importance: importance.and_then(|value| match value { 0 => Some("low"), 1 => Some("normal"), 2 => Some("high"), _ => None }).map(str::to_owned),
                 snoozed_until: None,
                 is_muted: false,
                 is_phishing: false,
                 is_important: importance == Some(2),
-                source_format: Some("pst".to_string()),
+                source_format: Some(format.name().to_string()),
             };
+            storage::cache_raw_message(paths, &local.account_id, &local.id, &raw)?;
             storage::cache_message(paths, &local)?;
-            imported += 1;
+            Ok(())
+            })();
+            match item_result {
+                Ok(()) => report.imported += 1,
+                Err(_) => report.skipped_items += 1,
+            }
         }
     }
 
     if let Some(hierarchy) = folder.hierarchy_table() {
         for row in hierarchy.rows_matrix() {
-            let node = NodeId::from(u32::from(row.id()));
-            let entry_id = folder
-                .store()
-                .properties()
-                .make_entry_id(node)
-                .map_err(|error| format!("Falha ao resolver pasta PST: {error}"))?;
-            let child = folder
-                .store()
-                .open_folder(&entry_id)
-                .map_err(|error| format!("Falha ao abrir pasta PST: {error}"))?;
-            imported += import_pst_folder(paths, account, child, Some(&full_label), named, existing_categories)?;
+            let id = u32::from(row.id());
+            if !visited.insert(id) { report.skipped_folders += 1; continue; }
+            let store = folder.store();
+            let child = store.properties().make_entry_id(NodeId::from(id)).ok()
+                .and_then(|entry| store.open_folder(&entry).ok());
+            match child {
+                Some(child) => import_pst_folder(paths, account, archive, format, child, Some(&full_label), named, existing_categories, report, visited, depth + 1)?,
+                None => report.skipped_folders += 1,
+            }
         }
     }
-    Ok(imported)
+    Ok(())
 }
 
-pub fn import_pst(paths: &AppPaths, account: &AccountProfile, source: &str) -> Result<usize, String> {
+pub fn import_pst(paths: &AppPaths, account: &AccountProfile, source: &str) -> Result<ArchiveImportReport, String> {
     let source = ensure_readable_file(source, 16 * 1024 * 1024 * 1024)?;
-    let store = outlook_pst::open_store(&source)
-        .map_err(|error| format!("Não foi possível abrir o PST: {error}"))?;
-    let named = PstNamedIds::read(store.as_ref())?;
+    let (archive, format) = OutlookArchive::open(&source)?;
+    let store = archive.store();
+    let mut report = ArchiveImportReport { format: format.name().to_owned(), ..Default::default() };
+    let named = match PstNamedIds::read(store.as_ref()) {
+        Ok(named) => named,
+        Err(_) => {
+            report.named_properties_unavailable = true;
+            PstNamedIds::default()
+        }
+    };
     let mut existing_categories = crate::workspace::list(paths, "category")?.into_iter()
         .filter_map(|doc| doc.payload.get("name").and_then(|value| value.as_str()).map(str::to_owned))
         .collect::<std::collections::BTreeSet<_>>();
-    let subtree_id = store
-        .properties()
-        .ipm_sub_tree_entry_id()
-        .map_err(|error| format!("PST sem árvore de mensagens: {error}"))?;
-    let subtree = store
-        .open_folder(&subtree_id)
-        .map_err(|error| format!("Não foi possível abrir a árvore do PST: {error}"))?;
-    let hierarchy = subtree
-        .hierarchy_table()
-        .ok_or_else(|| "PST sem pastas de mensagens.".to_string())?;
-
-    let mut imported = 0usize;
+    let subtree_id = store.properties().ipm_sub_tree_entry_id()
+        .map_err(|error| format!("Arquivo Outlook sem árvore de mensagens: {error}"))?;
+    let subtree = store.open_folder(&subtree_id)
+        .map_err(|error| format!("Não foi possível abrir a árvore Outlook: {error}"))?;
+    let hierarchy = subtree.hierarchy_table()
+        .ok_or_else(|| "Arquivo Outlook sem pastas de mensagens.".to_string())?;
+    let mut visited = std::collections::BTreeSet::new();
     for row in hierarchy.rows_matrix() {
-        let node = NodeId::from(u32::from(row.id()));
-        let entry_id = store
-            .properties()
-            .make_entry_id(node)
-            .map_err(|error| format!("Falha ao resolver pasta PST: {error}"))?;
-        let folder = store
-            .open_folder(&entry_id)
-            .map_err(|error| format!("Falha ao abrir pasta PST: {error}"))?;
-        imported += import_pst_folder(paths, account, folder, None, &named, &mut existing_categories)?;
+        let id = u32::from(row.id());
+        if !visited.insert(id) { report.skipped_folders += 1; continue; }
+        let folder = store.properties().make_entry_id(NodeId::from(id)).ok()
+            .and_then(|entry| store.open_folder(&entry).ok());
+        match folder {
+            Some(folder) => import_pst_folder(paths, account, &archive, format, folder, None, &named, &mut existing_categories, &mut report, &mut visited, 0)?,
+            None => report.skipped_folders += 1,
+        }
     }
-    Ok(imported)
+    Ok(report)
 }
 
 fn pst_filetime(value: &str) -> i64 {
@@ -1602,6 +1822,60 @@ mod attachment_export_safety_tests {
     use super::*;
 
     #[test]
+    fn outlook_archive_header_recognizes_pst_ost_and_rejects_unknown_versions() {
+        let mut header = [0u8; 14];
+        header[..4].copy_from_slice(b"!BDN");
+        header[8..10].copy_from_slice(b"SM");
+        header[10..12].copy_from_slice(&23u16.to_le_bytes());
+        assert_eq!(archive_header(&header).unwrap(), (ArchiveFormat::Pst, true));
+        header[8..10].copy_from_slice(b"SO");
+        header[10..12].copy_from_slice(&36u16.to_le_bytes());
+        assert_eq!(archive_header(&header).unwrap(), (ArchiveFormat::Ost, true));
+        header[10..12].copy_from_slice(&99u16.to_le_bytes());
+        assert!(archive_header(&header).is_err());
+        assert!(archive_header(b"!BDN").is_err());
+        assert!(archive_header(b"not an archive").is_err());
+    }
+
+    #[test]
+    fn reconstructed_archive_mime_preserves_body_and_attachment_bytes() {
+        let source = vec![0u8, 1, 2, 255, 13, 10];
+        let parts = [ArchiveAttachment { name: "Relatório.pdf".into(), content_id: None, bytes: source.clone() }];
+        let raw = archive_mime("Mensagem de teste", "sender@example.test", &PstRecipients::default(),
+            "2026-12-17T12:00:00Z", Some("Olá!"), Some("<p>Olá!</p>"), &parts);
+        let parsed = MessageParser::default().parse(&raw).unwrap();
+        assert_eq!(parsed.subject(), Some("Mensagem de teste"));
+        assert!(parsed.body_text(0).unwrap().contains("Olá!"));
+        assert!(parsed.body_html(0).unwrap().contains("<p>Olá!</p>"));
+        let part = parsed.attachment(0).unwrap();
+        assert_eq!(part.attachment_name(), Some("Relatório.pdf"));
+        assert_eq!(part.contents(), source.as_slice());
+    }
+
+    #[test]
+    fn writable_pst_fixture_can_be_opened_read_only_without_mutating_source() {
+        let root = std::env::temp_dir().join(format!("seven-archive-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("fixture.pst");
+        let fixture = UnicodePstMessage {
+            subject: "Archive fixture", sender_name: "Sender", sender_email: "sender@example.test",
+            recipients: &[], body: "Offline message", html_body: Some("<p>Offline message</p>"),
+            message_id: "<seven-archive@example.test>", delivery_time: 133_750_080_000_000_000,
+        };
+        WritablePstFile::create_in_folder(&path, &["Inbox"], &fixture).unwrap();
+        let before = fs::read(&path).unwrap();
+        {
+            let (archive, format) = OutlookArchive::open(&path).unwrap();
+            assert_eq!(format, ArchiveFormat::Pst);
+            let store = archive.store();
+            let subtree = store.open_folder(&store.properties().ipm_sub_tree_entry_id().unwrap()).unwrap();
+            assert!(subtree.hierarchy_table().is_some());
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn attachment_names_are_portable_and_bounded() {
         for name in ["CON.txt", "NUL", "COM1.pdf", "LPT².txt", "CONIN$", "AUX .doc"] {
             assert!(safe_attachment_name(name, 0).starts_with('_'), "{name}");
@@ -1809,7 +2083,7 @@ mod pst_interop_tests {
             delivery_time: 133_750_080_000_000_000,
         };
         {
-            UnicodePstFile::create_in_folder(&archive, &["Projects", "2026"], &fixture).unwrap();
+            WritablePstFile::create_in_folder(&archive, &["Projects", "2026"], &fixture).unwrap();
         }
         {
             let store = outlook_pst::open_store(&archive).unwrap();
