@@ -1308,6 +1308,11 @@ function Feature({icon,title,children}:{icon:IconName;title:string;children:Reac
 export default function App() {
   const [locked, setLocked] = useState<boolean | null>(null);
   const [lockError, setLockError] = useState("");
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const compactLaunch = new URLSearchParams(window.location.search).has("message");
+  useEffect(() => {
+    if (locked !== false) setWorkspaceReady(false);
+  }, [locked]);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) {
       setLocked(false);
@@ -1350,16 +1355,18 @@ export default function App() {
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, []);
-  if (locked === null) return <LaunchScreen ready={false}/>;
   if (locked) return <>
     <AppLockScreen onUnlock={async (pin) => {
       const accepted = await bridge.verifyAppLock(pin);
-      if (accepted) { setLocked(false); setLockError(""); }
+      if (accepted) { setWorkspaceReady(false); setLocked(false); setLockError(""); }
       return accepted;
     }}/>
     {lockError && <div role="alert" className="form-error">{lockError}</div>}
   </>;
-  return <UnlockedApp/>;
+  return <>
+    <LaunchScreen ready={locked === false && workspaceReady} compact={compactLaunch}/>
+    {locked === false && <UnlockedApp onBootReady={setWorkspaceReady}/>}
+  </>;
 }
 
 async function lockNativeApp() {
@@ -1367,7 +1374,7 @@ async function lockNativeApp() {
   window.dispatchEvent(new Event("seven-mail:native-locked"));
 }
 
-function UnlockedApp() {
+function UnlockedApp({ onBootReady }: { onBootReady: (ready: boolean) => void }) {
   const launchParams = new URLSearchParams(window.location.search);
   const launchMessageId = launchParams.get("message") ?? undefined;
   const launchAccountId = launchParams.get("account") ?? undefined;
@@ -1478,6 +1485,7 @@ function UnlockedApp() {
   latestFolder.current=selectedFolder;
   const composeAccount = activeAccount ?? profileAccounts.find((account)=>account.isDefault) ?? profileAccounts[0];
   const bootReady = bootState.runtime && bootState.accounts && bootState.workspace && bootState.messages;
+  useEffect(() => { onBootReady(bootReady); }, [bootReady, onBootReady]);
   const unreadBadgeCount=useMemo(
     ()=>messages.filter((message)=>!message.isRead&&message.folder==="Caixa de entrada").length,
     [messages],
@@ -3680,7 +3688,7 @@ function UnlockedApp() {
     setSearchHistory([]);
   }
 
-  return <><LaunchScreen ready={bootReady}/><a className="skip-link" href="#seven-mail-main">Pular para o conteúdo</a><div className="app-shell">
+  return <><a className="skip-link" href="#seven-mail-main">Pular para o conteúdo</a><div className="app-shell">
     <aside className="nav-rail" aria-label="Navegação principal">
       <div className="rail-brand"><BrandLogo variant="rail"/></div>
       <nav>{navItems.map(item=><button key={item.id} className={section===item.id?"nav-item active":"nav-item"} title={item.label} onClick={()=>setSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav>
