@@ -2,6 +2,29 @@
 use std::{fs, io::Write, path::PathBuf};
 
 const MAX_LOG_BYTES: u64 = 128 * 1024;
+static STARTUP_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static STARTUP_FAILURE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+pub fn recovery_required(stage: &'static str) {
+    let _ = STARTUP_FAILURE.set(stage);
+    let _ = append_record(stage, "recovery_required", "none");
+}
+
+pub fn mark_ready() {
+    STARTUP_READY.store(true, std::sync::atomic::Ordering::Release);
+    mark("setup_complete");
+}
+
+pub fn is_ready() -> bool {
+    STARTUP_READY.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub fn status() -> &'static str {
+    if is_ready() { "ready" }
+    else if let Some(stage) = STARTUP_FAILURE.get() { stage }
+    else { "initializing" }
+}
+
 
 fn diagnostics_dir() -> Option<PathBuf> {
     let base = dirs::data_local_dir().or_else(dirs::data_dir)?;
