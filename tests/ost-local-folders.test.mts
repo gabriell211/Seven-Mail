@@ -34,3 +34,7 @@ test("move and copy cannot queue a synthetic archive destination as an IMAP mail
     assert.ok(command.includes('if target_path.starts_with("local:outlook:")'));
   }
 });
+
+test("local archive selection survives the remote folder list refresh", () => {
+  assert.ok(app.includes('setSelectedFolder(target?.path.startsWith("local:outlook:")?target:'));
+});

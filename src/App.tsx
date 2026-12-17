@@ -2847,7 +2847,7 @@ function UnlockedApp() {
         if (cancelled || folders.length===0) return;
         setMailFolders(folders);
         const target=mailboxNavigation.current?.accountId===activeAccount.id?mailboxNavigation.current.folder:undefined;
-        setSelectedFolder(folders.find(item=>item.path===target?.path)??folders.find((item)=>item.role==="inbox")??folders[0]);
+        setSelectedFolder(target?.path.startsWith("local:outlook:")?target:(folders.find(item=>item.path===target?.path)??folders.find((item)=>item.role==="inbox")??folders[0]));
       })
       .catch(()=>undefined);
 
