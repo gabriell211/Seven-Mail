@@ -694,6 +694,8 @@ async fn wait_for_mail_push(
             .find(|item| item.id == account_id)
             .ok_or_else(|| "Conta não encontrada.".to_string())?;
         let folder = folder_path.unwrap_or_else(|| "INBOX".to_string());
+        // Imported archives have synthetic local paths, never IMAP mailbox names.
+        if folder.starts_with("local:outlook:") { return Ok(false); }
         imap_sync::wait_for_folder_change(&account, &folder, timeout_seconds.unwrap_or(55))
     })
     .await
@@ -769,6 +771,7 @@ fn sync_mail_folder_blocking(
     limit: Option<u32>,
 ) -> Result<usize, String> {
     app_lock::require_unlocked()?;
+    if path.starts_with("local:outlook:") { return Ok(0); }
     let paths = AppPaths::resolve()?;
     let account = storage::list_accounts(&paths)?
         .into_iter()

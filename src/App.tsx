@@ -3305,7 +3305,7 @@ function UnlockedApp() {
   },[bootReady,profileAccounts,launchMessageId]);
 
   useEffect(()=>{
-    if(!bootReady||launchMessageId||!activeAccount||unified||activeAccount.incomingProtocol==="pop3"||activeAccount.muted||selectedFolder.path.toUpperCase()==="INBOX")return;
+    if(!bootReady||launchMessageId||!activeAccount||unified||activeAccount.incomingProtocol==="pop3"||activeAccount.muted||selectedFolder.path.toUpperCase()==="INBOX"||selectedFolder.path.startsWith("local:outlook:"))return;
     let disposed=false;
     const accountId=activeAccount.id,path=selectedFolder.path,label=selectedFolder.name;
     let timer:number|undefined;
