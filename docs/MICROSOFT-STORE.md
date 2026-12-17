@@ -16,3 +16,9 @@ Privacidade: https://seven-mail-legal.vercel.app/privacy.html
 Suporte: https://seven-mail-legal.vercel.app/support.html
 
 Pacote x64 desktop full trust para protocolos de e-mail, armazenamento local, credenciais do sistema e arquivos. Atualizador externo bloqueado na compilação Store. Pressupõe WebView2 instalado. Validar no Windows 10/11: primeiro início, WACK, protocolos, associações de arquivos, credenciais, envio/recebimento, notificações, autostart e atualização pela Store. Revisar a política de privacidade antes de submeter.
+
+## Diagnóstico de abertura
+
+Falhas durante o início são registradas localmente em `%LOCALAPPDATA%\Seven Mail\Diagnostics\startup.log` (em uma instalação MSIX, também verifique `%LOCALAPPDATA%\Packages\SevenDesk.SevenMail_xg429ha0tyac6\LocalCache\Local\Seven Mail\Diagnostics\startup.log`). O registro contém apenas horário, PID, versão, etapa, estado e categoria; não inclui mensagens, contas, senhas ou caminhos. Não redefina dados nem apague chaves do cofre durante o diagnóstico.
+
+A homologação da Store assina uma cópia de QA com certificado temporário apenas no runner, instala o pacote QA e ativa seu AUMID. A janela deve permanecer visível por 20 segundos. O pacote oficial nunca é assinado com o certificado de QA. Após a homologação o pacote QA e o certificado temporário são removidos do runner.
