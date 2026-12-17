@@ -145,12 +145,14 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn encrypt_file_if_needed(path: &Path) -> Result<usize, String> {
+fn encrypt_file_if_needed(path: &Path, key: &[u8; KEY_LEN]) -> Result<usize, String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     if is_encrypted(&bytes) {
+        // Keep existing ciphertext byte-for-byte, but never accept a different key.
+        decrypt_with_key(&bytes, key)?;
         return Ok(0);
     }
-    write(path, &bytes)?;
+    atomic_write(path, &encrypt_with_key(&bytes, key)?)?;
     Ok(1)
 }
 
@@ -187,19 +189,19 @@ fn preflight_tree(path: &Path, key: Option<&[u8; KEY_LEN]>) -> Result<(), String
     Ok(())
 }
 
-fn encrypt_tree_inner(path: &Path) -> Result<usize, String> {
+fn encrypt_tree_inner(path: &Path, key: &[u8; KEY_LEN]) -> Result<usize, String> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error.to_string()),
     };
     if meta.file_type().is_symlink() { return Err("Link simbólico inesperado nos dados locais.".into()); }
-    if meta.is_file() { return encrypt_file_if_needed(path); }
+    if meta.is_file() { return encrypt_file_if_needed(path, key); }
     if !meta.is_dir() { return Err("Entrada local inválida.".into()); }
     let mut count = 0usize;
     for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
         let child = entry.map_err(|error| error.to_string())?.path();
-        count += encrypt_tree_inner(&child)?;
+        count += encrypt_tree_inner(&child, key)?;
     }
     Ok(count)
 }
@@ -207,6 +209,25 @@ fn encrypt_tree_inner(path: &Path) -> Result<usize, String> {
 pub fn migrate_local_data(root: &Path) -> Result<usize, String> {
     static MIGRATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = MIGRATION_LOCK.lock().map_err(|_| "Migração local indisponível.".to_string())?;
+    migrate_store(
+        root,
+        || {
+            if credentials::load_local_storage_key()?.is_some() {
+                key_bytes(false).map(Some)
+            } else {
+                Ok(None)
+            }
+        },
+        || key_bytes(true),
+    )
+}
+
+// The migration receives its key provider so upgrade fixtures never touch the user's OS vault.
+fn migrate_store(
+    root: &Path,
+    load_key: impl FnOnce() -> Result<Option<[u8; KEY_LEN]>, String>,
+    create_key: impl FnOnce() -> Result<[u8; KEY_LEN], String>,
+) -> Result<usize, String> {
     let marker = root.join(".encrypted-v1");
     let directories = ["config", "cache", "queue", "state"];
     let marker_bytes = match fs::symlink_metadata(&marker) {
@@ -218,8 +239,9 @@ pub fn migrate_local_data(root: &Path) -> Result<usize, String> {
         Err(error) => return Err(error.to_string()),
     };
     if let Some(bytes) = marker_bytes.as_deref() {
-        let key = key_bytes(false)?;
         if is_encrypted(bytes) {
+            // An authenticated marker always requires the original OS vault key.
+            let key = load_key()?.ok_or_else(|| "Chave local ausente no cofre do sistema. Os dados existentes foram preservados.".to_string())?;
             if decrypt_with_key(bytes, &key)? != KEY_CHECK {
                 return Err("Confirmação da chave local inválida.".into());
             }
@@ -227,20 +249,17 @@ pub fn migrate_local_data(root: &Path) -> Result<usize, String> {
         }
         if bytes != b"v1" { return Err("Marcador legado desconhecido.".into()); }
     }
-    let key = if credentials::load_local_storage_key()?.is_some() {
-        let key = key_bytes(false)?;
-        for relative in directories { preflight_tree(&root.join(relative), Some(&key))?; }
-        key
-    } else {
-        // Only a completely new, unmarked, unencrypted store may create a key.
-        if marker_bytes.is_some() { return Err("Restaure a chave original antes de continuar.".into()); }
-        for relative in directories { preflight_tree(&root.join(relative), None)?; }
-        key_bytes(true)?
+    // Older releases wrote a literal v1 marker even for empty/plaintext-only
+    // stores, without necessarily creating a key. Only this known legacy or
+    // unmarked format may create a key, after recursively ruling out ciphertext.
+    let existing_key = load_key()?;
+    for relative in directories { preflight_tree(&root.join(relative), existing_key.as_ref())?; }
+    let key = match existing_key {
+        Some(key) => key,
+        None => create_key()?,
     };
     let mut count = 0usize;
-    if marker_bytes.is_none() {
-        for relative in directories { count += encrypt_tree_inner(&root.join(relative))?; }
-    }
+    for relative in directories { count += encrypt_tree_inner(&root.join(relative), &key)?; }
     atomic_write(&marker, &encrypt_with_key(KEY_CHECK, &key)?)?;
     Ok(count)
 }
@@ -248,6 +267,56 @@ pub fn migrate_local_data(root: &Path) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn migration_fixture(marker: Option<&[u8]>, data: &[u8]) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(root.join("config")).unwrap();
+        if let Some(marker) = marker {
+            fs::write(root.join(".encrypted-v1"), marker).unwrap();
+        }
+        fs::write(root.join("config/account.json"), data).unwrap();
+        root
+    }
+
+    #[test]
+    fn legacy_plaintext_marker_without_key_migrates_and_reopens() {
+        let root = migration_fixture(Some(b"v1"), b"legacy plain content");
+        let key = [42u8; KEY_LEN];
+        assert_eq!(migrate_store(&root, || Ok(None), || Ok(key)).unwrap(), 1);
+        let marker = fs::read(root.join(".encrypted-v1")).unwrap();
+        let record = fs::read(root.join("config/account.json")).unwrap();
+        assert_eq!(decrypt_with_key(&record, &key).unwrap(), b"legacy plain content");
+        assert_eq!(decrypt_with_key(&marker, &key).unwrap(), KEY_CHECK);
+        assert_eq!(migrate_store(&root, || Ok(Some(key)), || panic!("must not generate a second key")).unwrap(), 0);
+        assert_eq!(fs::read(root.join("config/account.json")).unwrap(), record);
+        assert_eq!(fs::read(root.join(".encrypted-v1")).unwrap(), marker);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_ciphertext_rejects_missing_or_wrong_key_without_writing() {
+        let key = [19u8; KEY_LEN];
+        let data = encrypt_with_key(b"private legacy data", &key).unwrap();
+        let root = migration_fixture(Some(b"v1"), &data);
+        for candidate in [None, Some([7u8; KEY_LEN])] {
+            assert!(migrate_store(&root, || Ok(candidate), || panic!("must not replace lost encryption key")).is_err());
+            assert_eq!(fs::read(root.join("config/account.json")).unwrap(), data);
+            assert_eq!(fs::read(root.join(".encrypted-v1")).unwrap(), b"v1");
+        }
+        assert_eq!(migrate_store(&root, || Ok(Some(key)), || panic!("original key already exists")).unwrap(), 0);
+        assert_eq!(fs::read(root.join("config/account.json")).unwrap(), data);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn authenticated_store_rejects_missing_key_even_when_data_is_plain() {
+        let marker = encrypt_with_key(KEY_CHECK, &[12u8; KEY_LEN]).unwrap();
+        let root = migration_fixture(Some(&marker), b"original");
+        assert!(migrate_store(&root, || Ok(None), || panic!("authenticated store cannot create a new key")).is_err());
+        assert_eq!(fs::read(root.join(".encrypted-v1")).unwrap(), marker);
+        assert_eq!(fs::read(root.join("config/account.json")).unwrap(), b"original");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn authenticated_marker_rejects_wrong_key_and_tampering() {

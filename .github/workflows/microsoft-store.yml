@@ -159,6 +159,31 @@ jobs:
           } else {
             ./src-tauri/scripts/build-store-msix.ps1 -IdentityName 'SevenMail.CI' -Publisher 'CN=SevenMail.CI' -PublisherDisplayName 'Seven Mail QA' -TestOnly
           }
+      - name: Install and launch signed QA MSIX
+        shell: powershell
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EVENT_NAME -ne 'pull_request') {
+            ./src-tauri/scripts/build-store-msix.ps1 -IdentityName 'SevenMail.CI' -Publisher 'CN=SevenMail.CI' -PublisherDisplayName 'Seven Mail QA' -TestOnly
+          }
+          $qa = @(Get-ChildItem -LiteralPath dist-store -Filter '*-QA-NAO-ENVIAR.msix' -File)
+          if ($qa.Count -ne 1) { throw 'Expected exactly one QA MSIX for native startup smoke.' }
+          ./src-tauri/scripts/test-store-msix.ps1 -PackagePath $qa[0].FullName
+          if ($env:EVENT_NAME -ne 'pull_request') {
+            Remove-Item -LiteralPath $qa[0].FullName,($qa[0].FullName+'.sha256')
+          }
+
+      - name: Upload native startup diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: seven-mail-startup-diagnostics-${{ github.run_id }}
+          path: qa-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload MSIX and SHA-256
         uses: actions/upload-artifact@v6
         with:

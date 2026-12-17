@@ -1,3 +1,4 @@
+mod startup_window;
 mod app_lock;
 mod cloud_binding;
 mod gemini;
@@ -18,6 +19,7 @@ mod provider_native;
 mod providers;
 mod smime;
 mod storage;
+mod startup_diagnostics;
 #[path = "../storage_guard.rs"]
 pub mod storage_guard;
 mod updater;
@@ -1511,21 +1513,26 @@ fn import_workspace(documents: Vec<WorkspaceDocument>) -> Result<usize, String> 
     workspace::import_all(&AppPaths::resolve()?, documents)
 }
 
+#[tauri::command]
+fn startup_status() -> &'static str {
+    startup_diagnostics::status()
+}
+
 pub fn run() {
+    startup_diagnostics::install_panic_hook();
+    startup_diagnostics::mark("entry");
     #[cfg(target_os = "windows")]
     if let Some(result) = updater::silent::run_helper() {
-        if let Err(error) = result { eprintln!("{error}"); }
+        startup_diagnostics::mark("updater_helper");
+        if let Err(error) = result { startup_diagnostics::failure("updater_helper", &error); eprintln!("{error}"); }
         return;
     }
     #[cfg(target_os = "windows")]
     updater::silent::cleanup_stale_helpers();
-    tauri::Builder::default()
+    startup_diagnostics::mark("tauri_builder");
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            startup_window::focus_active(app);
             let requests = argv.into_iter().skip(1).collect::<Vec<_>>();
             if !requests.is_empty() {
                 let _ = app.emit("seven-mail:desktop-open", requests);
@@ -1541,28 +1548,43 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_drag::init())
+        .plugin(startup_window::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("Seven Mail")
                 .build(),
         )
         .setup(|app| {
+            startup_diagnostics::mark("setup_enter");
+            // Native IPC remains blocked until every critical stage has completed.
+            // Keep a recovery window available on failure; never start sync on an unverified store.
+            macro_rules! require_startup {
+                ($stage:literal, $result:expr) => {
+                    match startup_diagnostics::step($stage, $result) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            startup_diagnostics::recovery_required($stage);
+                            return Ok(());
+                        }
+                    }
+                };
+            }
             // Hold the storage lock before any cache migration or recovery.
-            let root = AppPaths::data_root().map_err(std::io::Error::other)?;
-            let guard = storage_guard::StorageGuard::desktop(&root).map_err(std::io::Error::other)?;
+            let root = require_startup!("data_root", AppPaths::data_root());
+            let guard = require_startup!("storage_lock", storage_guard::StorageGuard::desktop(&root));
             app.manage(guard);
-            let paths = AppPaths::resolve().map_err(std::io::Error::other)?;
-            storage::recover_interrupted_operations(&paths).map_err(std::io::Error::other)?;
-            interchange::cleanup_legacy_attachment_cache(&paths).map_err(std::io::Error::other)?;
+            let paths = require_startup!("storage_initialize", AppPaths::resolve());
+            require_startup!("queue_recovery", storage::recover_interrupted_operations(&paths));
+            require_startup!("attachment_cache", interchange::cleanup_legacy_attachment_cache(&paths));
             let _ = interchange::cleanup_attachment_exports(&paths);
             use tauri::{
                 menu::{Menu, MenuItem},
                 tray::TrayIconBuilder,
             };
 
-            let open = MenuItem::with_id(app, "open", "Abrir Seven Mail", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let open = startup_diagnostics::step("tray_open_item", MenuItem::with_id(app, "open", "Abrir Seven Mail", true, None::<&str>))?;
+            let quit = startup_diagnostics::step("tray_quit_item", MenuItem::with_id(app, "quit", "Sair", true, None::<&str>))?;
+            let menu = startup_diagnostics::step("tray_menu", Menu::with_items(app, &[&open, &quit]))?;
 
             let mut tray = TrayIconBuilder::new()
                 .tooltip("Seven Mail")
@@ -1570,11 +1592,7 @@ pub fn run() {
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.unminimize();
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        startup_window::focus_active(app);
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -1584,18 +1602,24 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
 
-            tray.build(app)?;
+            startup_diagnostics::step("tray_build", tray.build(app))?;
             // The worker uses the already resolved paths, never triggering cache migration.
-            std::thread::Builder::new()
+            startup_diagnostics::step("cleanup_worker", std::thread::Builder::new()
                 .name("attachment-export-cleanup".into())
                 .spawn(move || loop {
                     std::thread::sleep(std::time::Duration::from_secs(15 * 60));
                     let _ = interchange::cleanup_attachment_exports(&paths);
-                })?;
+                }))?;
+            startup_diagnostics::mark_ready();
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "splash" {
+                    api.prevent_close();
+                    window.app_handle().exit(0);
+                    return;
+                }
                 let state = window.state::<DesktopState>();
                 let close_to_tray = state
                     .close_to_tray
@@ -1603,13 +1627,15 @@ pub fn run() {
                     .map(|value| *value)
                     .unwrap_or(false);
 
-                if close_to_tray {
+                if close_to_tray && startup_diagnostics::is_ready() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
+            startup_status,
             gemini::gemini_status,
             cloud_storage::external_storage_status,
             cloud_storage::external_storage_connect,
@@ -1737,10 +1763,26 @@ pub fn run() {
             search_workspace,
             export_workspace,
             import_workspace
-        ])
-        .build(tauri::generate_context!())
-        .expect("failed to build Seven Mail")
-        .run(|app, event| {
+            ]);
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if !startup_diagnostics::is_ready() && invoke.message.command() != "startup_status" {
+                    invoke.resolver.reject("Dados locais indisponíveis. Consulte a recuperação de inicialização.");
+                    return true;
+                }
+                handler(invoke)
+            }
+        });
+    let app = match startup_diagnostics::step("tauri_build", builder.build(tauri::generate_context!())) {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("Seven Mail startup failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                startup_diagnostics::mark("runtime_ready");
+            }
             #[cfg(target_os = "windows")]
             if matches!(event, tauri::RunEvent::Exit) {
                 let state = app.state::<DesktopState>();
