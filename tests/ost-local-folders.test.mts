@@ -24,3 +24,13 @@ test("native commands also reject synthetic folders before IMAP network operatio
   assert.ok(sync.includes('if path.starts_with("local:outlook:") { return Ok(0); }'));
   assert.ok(sync.indexOf('path.starts_with("local:outlook:")') < sync.indexOf("imap_sync::sync_folder"));
 });
+
+test("move and copy cannot queue a synthetic archive destination as an IMAP mailbox", () => {
+  for (const name of ["move_message_to_folder", "copy_message_to_folder"]) {
+    const start = native.indexOf("fn " + name + "(");
+    const end = native.indexOf("#[tauri::command]", start + 1);
+    assert.ok(start >= 0 && end > start);
+    const command = native.slice(start, end);
+    assert.ok(command.includes('if target_path.starts_with("local:outlook:")'));
+  }
+});

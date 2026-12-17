@@ -1132,6 +1132,9 @@ fn move_message_to_folder(
     target_label: String,
 ) -> Result<MailMessage, String> {
     app_lock::require_unlocked()?;
+    if target_path.starts_with("local:outlook:") {
+        return Err("A pasta de arquivo Outlook é uma cópia local, não um destino IMAP.".into());
+    }
     storage::move_message_to_folder(
         &AppPaths::resolve()?,
         &account_id,
@@ -1161,6 +1164,9 @@ fn move_message_to_account(
         .ok_or_else(|| "Conta de destino não encontrada.".to_string())?;
     let raw = storage::read_raw_message(&paths, &source_account_id, &message_id)?;
     let mailbox = target_mailbox.as_deref().unwrap_or("INBOX");
+    if mailbox.starts_with("local:outlook:") {
+        return Err("A pasta de arquivo Outlook é uma cópia local, não um destino IMAP.".into());
+    }
     imap_sync::append_raw_message(target, mailbox, &raw)?;
 
     storage::apply_message_action(&paths, &source_account_id, &message_id, "delete")?;
@@ -1405,6 +1411,9 @@ fn copy_message_to_folder(
     target_path: String,
 ) -> Result<(), String> {
     app_lock::require_unlocked()?;
+    if target_path.starts_with("local:outlook:") {
+        return Err("A pasta de arquivo Outlook é uma cópia local, não um destino IMAP.".into());
+    }
     let paths = AppPaths::resolve()?;
     let message = storage::list_cached_messages(&paths, Some(&account_id))?
         .into_iter()
