@@ -29,7 +29,9 @@ test("IMAP and POP3 use one attachment classification and send inline images sep
 
 test("compose initializes the caret above signatures and preserves the editor selection",()=>{
  const composer=read("src/components/Composer.tsx"),signature=read("src/lib/signatures.ts"),editor=read("src/components/SignatureEditor.tsx");
- assert.match(composer,/useLayoutEffect\(\(\) => \{[\s\S]*?editor\.focus\(\);\s*placeComposeCaret\(editor\)/);
+ assert.match(composer,/if\(useManualEditor\)\{[\s\S]*?if\(field&&activeEditorHost\.current!==field\)\{[\s\S]*?field\.focus\(\);\s*field\.setSelectionRange\(field\.value\.length,field\.value\.length\)/);
+ assert.match(composer,/if\(!mounted&&lastAppliedRichRevision\.current===richHtmlRevision\)return;/);
+ assert.match(composer,/if\(mounted\)\{\s*editor\.focus\(\);[\s\S]*?if\(pending\)selectPlainRange\(editor,pending\.start,pending\.end\);\s*else placeComposeCaret\(editor\)/);
  assert.ok(composer.includes("prepareComposeHtml(initialDraft.bodyHtml||plainTextToHtml(initialDraft.bodyText))"));
  assert.ok(composer.includes("prepareComposeHtml(managedSignatureHtml(signature))"));
  assert.ok(composer.includes("onBlur={rememberEditorSelection}"));

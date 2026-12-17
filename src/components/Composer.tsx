@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Icon } from "../icons";
@@ -73,6 +74,49 @@ function plainTextToHtml(value: string): string {
   const node = document.createElement("div");
   node.textContent = value;
   return node.innerHTML.replace(/\n/g, "<br>");
+}
+
+// Text-only messages use the native textarea, avoiding contentEditable/Range
+// normalization differences between Chromium and the installed Windows WebView2.
+function plainComposeText(html: string): string | null {
+  if (html === "<div><br></div><div><br></div>" || html === "<div><br></div>") return "";
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const nodes = Array.from(template.content.childNodes);
+  if (nodes.every(node => node.nodeType === Node.TEXT_NODE || node instanceof HTMLBRElement)) {
+    return nodes.map(node => node instanceof HTMLBRElement ? "\n" : node.textContent ?? "").join("");
+  }
+  // Keep actual rich formatting, tables, links, and inline images in the rich editor.
+  if (Array.from(template.content.querySelectorAll("*")).every(node =>
+    ["DIV", "P", "BR"].includes(node.tagName) && node.attributes.length === 0)) {
+    return composedPlainText(html);
+  }
+  return null;
+}
+
+function selectPlainRange(editor: HTMLElement, start: number, end: number): void {
+  const selection = editor.ownerDocument.getSelection();
+  if (!selection) return;
+  const range = editor.ownerDocument.createRange();
+  function position(offset: number): { node: Node; offset: number } {
+    for (const [index, node] of Array.from(editor.childNodes).entries()) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const length = node.textContent?.length ?? 0;
+        if (offset <= length) return { node, offset };
+        offset -= length;
+      } else if (node instanceof HTMLBRElement) {
+        if (offset === 0) return { node: editor, offset: index };
+        offset -= 1;
+      }
+    }
+    return { node: editor, offset: editor.childNodes.length };
+  }
+  const first = position(start);
+  const last = position(end);
+  range.setStart(first.node, first.offset);
+  range.setEnd(last.node, last.offset);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 function parseMergeCsv(raw:string):{headers:string[];rows:Array<Record<string,string>>}{
@@ -211,10 +255,16 @@ export function Composer({
   const [smimeIdentity,setSmimeIdentity]=useState(false);
   const [uploadProgress,setUploadProgress]=useState<{done:number;total:number;name:string}|null>(null);
   const {messageHtml,footerHtml}=useMemo(()=>splitComposeHtml(draft.bodyHtml),[draft.bodyHtml]);
+  const [forceRichEditor,setForceRichEditor]=useState(false);
+  const [richHtmlRevision,setRichHtmlRevision]=useState(0);
+  const manualText=useMemo(()=>plainComposeText(messageHtml),[messageHtml]);
+  const useManualEditor=!forceRichEditor&&manualText!==null;
+  const manualEditorRef=useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const editorInitialized=useRef(false);
+  const activeEditorHost=useRef<HTMLElement|null>(null);
+  const lastAppliedRichRevision=useRef(-1);
+  const pendingRichSelection=useRef<{start:number;end:number}|null>(null);
   const composingRef=useRef(false);
-  const lastLocalMessageHtml=useRef<string|null>(null);
   const safeFooterHtml=useMemo(()=>sanitizeOutgoingHtml(footerHtml),[footerHtml]);
   const editorSelection=useRef<Range|null>(null);
   const finishedRef = useRef(false);
@@ -316,24 +366,39 @@ export function Composer({
   },[account?.id,account?.ldapUrl]);
 
   useLayoutEffect(() => {
+    if(useManualEditor){
+      const field=manualEditorRef.current;
+      if(field&&activeEditorHost.current!==field){
+        activeEditorHost.current=field;
+        field.focus();
+        field.setSelectionRange(field.value.length,field.value.length);
+      }
+      return;
+    }
     const editor=editorRef.current;
-    if(draft.mode!=="rich"||!editor||composingRef.current)return;
-    // Give an empty editing host a real caret position in desktop webviews.
-    const html=messageHtml||"<br>";
-    // React renders the draft for persistence, but native input owns the live DOM.
-    // Never rewrite a locally produced snapshot (WebView2 may normalize its HTML).
-    if(lastLocalMessageHtml.current!==messageHtml&&editor.innerHTML!==html&&splitComposeHtml(editor.innerHTML).messageHtml!==html){
-      lastLocalMessageHtml.current=null;
-      editor.innerHTML=html;
+    if(!editor||composingRef.current)return;
+    const mounted=activeEditorHost.current!==editor;
+    if(!mounted&&lastAppliedRichRevision.current===richHtmlRevision)return;
+    activeEditorHost.current=editor;
+    lastAppliedRichRevision.current=richHtmlRevision;
+    // Only hydrate a newly mounted host or apply explicit external document edits.
+    // Input/autosave/parent renders must never rewrite the native editing DOM or caret.
+    const nextHtml=mounted&&pendingRichSelection.current&&manualText!==null
+      ? plainTextToHtml(manualText)||"<br>"
+      : messageHtml||"<br>";
+    if(editor.innerHTML!==nextHtml){
+      editor.innerHTML=nextHtml;
       editorSelection.current=null;
-      if(document.activeElement===editor)placeComposeCaret(editor);
     }
-    if(!editorInitialized.current){
-      editorInitialized.current=true;
+    if(mounted){
       editor.focus();
-      placeComposeCaret(editor);
+      const pending=pendingRichSelection.current;
+      pendingRichSelection.current=null;
+      if(pending)selectPlainRange(editor,pending.start,pending.end);
+      else placeComposeCaret(editor);
+      rememberEditorSelection();
     }
-  }, [messageHtml, draft.mode]);
+  }, [messageHtml,manualText,useManualEditor,richHtmlRevision]);
 
   useEffect(() => {
     if (!account) return;
@@ -416,6 +481,8 @@ export function Composer({
   }
 
   function focusMessageEditor(){
+    const field=manualEditorRef.current;
+    if(field){field.focus();return;}
     const editor=editorRef.current;
     if(!editor)return;
     const selection=window.getSelection();
@@ -426,9 +493,31 @@ export function Composer({
     if(selection&&range&&editor.contains(range.commonAncestorContainer)){
       selection.removeAllRanges();
       selection.addRange(range);
-    }else{
-      placeComposeCaret(editor);
+    }else if(selection){
+      const end=editor.ownerDocument.createRange();
+      end.selectNodeContents(editor);
+      end.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(end);
     }
+  }
+
+  function syncManualEditor(text:string){
+    // Capture the complete native control value synchronously. Never reconstruct from a key.
+    setDraft(current=>{
+      const {footerHtml}=splitComposeHtml(current.bodyHtml);
+      return {...current,bodyHtml:plainTextToHtml(text)+footerHtml,
+        bodyText:footerHtml?[text.trimEnd(),composedPlainText(footerHtml).trimStart()].filter(Boolean).join("\n\n"):text};
+    });
+  }
+
+  function insertManualText(text:string):boolean{
+    const field=manualEditorRef.current;
+    if(!field)return false;
+    field.focus();
+    field.setRangeText(text,field.selectionStart,field.selectionEnd,"end");
+    syncManualEditor(field.value);
+    return true;
   }
 
   function syncEditor() {
@@ -438,7 +527,6 @@ export function Composer({
     // Capture the DOM now, not inside a deferred React state updater.
     const text=editor.innerText;
     const html=editor.innerHTML;
-    lastLocalMessageHtml.current=splitComposeHtml(html).messageHtml;
     setDraft(current=>{
       const {footerHtml}=splitComposeHtml(current.bodyHtml);
       return {...current,bodyHtml:html+footerHtml,
@@ -475,6 +563,7 @@ export function Composer({
       }
       const text=transcript.trim();
       if(!text) return;
+      if(insertManualText(`${text} `))return;
       if(draft.mode==="rich"){
         focusMessageEditor();
         document.execCommand("insertText",false,`${text} `);
@@ -491,6 +580,12 @@ export function Composer({
   }
 
   function format(command: string, value?: string) {
+    const field=manualEditorRef.current;
+    if(field){
+      pendingRichSelection.current={start:field.selectionStart,end:field.selectionEnd};
+      // Mount rich editor before applying the requested formatting to the same selection.
+      flushSync(()=>setForceRichEditor(true));
+    }
     focusMessageEditor();
     document.execCommand(command, false, value);
     syncEditor();
@@ -499,6 +594,7 @@ export function Composer({
   function insertSignature(signatureId: string) {
     const signature=accountSignatures.find(item=>item.id===signatureId);
     if(!signature)return;
+    setRichHtmlRevision(current=>current+1);
     setDraft(current=>{
       const html=replaceManagedSignature(current.bodyHtml||plainTextToHtml(current.bodyText),signature);
       return {...current,bodyHtml:html,bodyText:composedPlainText(html),mode:"rich"};
@@ -578,6 +674,7 @@ export function Composer({
   function insertEmoji() {
     const emoji = window.prompt("Emoji para inserir", "🙂")?.trim();
     if (!emoji) return;
+    if(insertManualText(emoji))return;
     if (draft.mode === "rich") {
       format("insertText", emoji);
     } else {
@@ -612,6 +709,7 @@ export function Composer({
   function useTemplate(id: string) {
     const template = templates.find((item)=>item.id===id);
     if (!template) return;
+    setRichHtmlRevision(current=>current+1);
     setDraft(current=>{
       const currentParts=splitComposeHtml(current.bodyHtml);
       const templateParts=splitComposeHtml(template.bodyHtml||plainTextToHtml(template.bodyText));
@@ -623,6 +721,7 @@ export function Composer({
   function insertContentBlock(id: string) {
     const block = contentBlocks.find((item)=>item.id===id);
     if (!block) return;
+    setRichHtmlRevision(current=>current+1);
     setDraft(current=>{
       const {messageHtml,footerHtml}=splitComposeHtml(current.bodyHtml);
       const html=messageHtml+(composedPlainText(messageHtml).trim()?"<br><br>":"")+(block.bodyHtml||plainTextToHtml(block.bodyText))+footerHtml;
@@ -871,6 +970,7 @@ export function Composer({
                   const next=accounts.find((item)=>item.id===event.target.value);
                   if(!next)return;
                   const nextSignature=defaultSignature(signatures,next.id,draft.bodyHtml.includes("data-seven-quote"));
+                  setRichHtmlRevision(current=>current+1);
                   setDraft(current=>{
                     const html=replaceManagedSignature(current.bodyHtml||plainTextToHtml(current.bodyText),nextSignature);
                     return {...current,accountId:next.id,fromAddress:next.email,bodyHtml:html,bodyText:composedPlainText(html),mode:"rich"};
@@ -906,6 +1006,19 @@ export function Composer({
         </div>
 
           <div className={`composer-editor-shell${footerHtml?" has-managed-footer":""}`} onMouseDown={(event)=>{if(event.target===event.currentTarget){event.preventDefault();focusMessageEditor();}}}>
+          {useManualEditor?<textarea
+            ref={manualEditorRef}
+            className="editor manual-editor"
+            value={manualText??""}
+            onChange={event=>syncManualEditor(event.currentTarget.value)}
+            onFocus={()=>setRecipientSuggestionsOpen(false)}
+            spellCheck
+            lang={settings.composeLanguage??"pt-BR"}
+            autoCorrect={settings.autoCorrectEnabled?"on":"off"}
+            autoCapitalize={settings.autoCapitalizeEnabled?"sentences":"off"}
+            aria-label="Corpo da mensagem"
+            placeholder="Escreva sua mensagem..."
+          />:<>
           <span className="composer-editor-placeholder" hidden={Boolean(messageHtml&&messageHtml!=="<br>"&&messageHtml!=="<div><br></div><div><br></div>")} aria-hidden="true">Escreva sua mensagem...</span>
           <div
             ref={editorRef}
@@ -929,6 +1042,7 @@ export function Composer({
             onMouseUp={rememberEditorSelection}
             onKeyUp={rememberEditorSelection}
           />
+          </>}
           {footerHtml&&<div className="composer-managed-footer" aria-label="Assinatura e histórico da mensagem" dangerouslySetInnerHTML={{__html:safeFooterHtml}}/>}
           </div>
 
@@ -944,11 +1058,11 @@ export function Composer({
                 <button
                   className="icon-button"
                   aria-label={`Remover ${attachment.name}`}
-                  onClick={() => setDraft((current) => {
+                  onClick={() => {setRichHtmlRevision(current=>current+1);setDraft((current) => {
                     const html=document.createElement("template");html.innerHTML=current.bodyHtml;
                     if(attachment.inline&&attachment.contentId)html.content.querySelectorAll("img").forEach(image=>{if(image.getAttribute("src")===`cid:${attachment.contentId}`)image.remove();});
                     return {...current,bodyHtml:html.innerHTML,bodyText:composedPlainText(html.innerHTML),attachments:current.attachments.filter((_,itemIndex)=>itemIndex!==index)};
-                  })}
+                  });}}
                 >
                   <Icon name="x" size={13} />
                 </button>
@@ -1036,6 +1150,7 @@ export function Composer({
             <button type="button" onClick={insertEmoji}>Emoji</button>
             <button type="button" onClick={insertMention}>@ Menção</button>
             <button type="button" onClick={() => format("removeFormat")}>Limpar</button>
+            {!useManualEditor&&manualText!==null&&<button type="button" onClick={()=>setForceRichEditor(false)}>Digitação simples</button>}
         </div>
             </details>
             <span className="send-delay">{settings.sendDelaySeconds > 0 ? `Desfazer por ${settings.sendDelaySeconds}s` : "Envio imediato"}</span>
