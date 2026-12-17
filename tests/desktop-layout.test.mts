@@ -22,8 +22,10 @@ test("native monitor events and startup work-area fitting are wired to the respo
  const css=readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
  const config=JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json",import.meta.url),"utf8"));
  for(const method of ["innerSize","scaleFactor","onResized","onScaleChanged","onMoved"])assert.ok(native.includes(method+"("));
- assert.equal(config.app.windows[0].preventOverflow,true);
- assert.ok(config.app.windows[0].minWidth<980);
+ const main=config.app.windows.find((window: { label?: string })=>window.label==="main");
+ assert.ok(main,"The primary window must be explicitly labeled main");
+ assert.equal(main.preventOverflow,true);
+ assert.ok(main.minWidth<980);
  assert.match(css,/html,body,#root\{[^}]*min-width:0/);
  assert.ok(css.includes('data-desktop-layout="narrow"'));
 });
