@@ -40,6 +40,7 @@ import { SettingsAbout } from "./components/SettingsAbout";
 import { SettingsNavigation, AppearanceSettings } from "./components/SettingsNavigation";
 import { applyAccent } from "./lib/accent-theme";
 import { LaunchScreen } from "./components/LaunchScreen";
+import { revealNativeStartup } from "./lib/native-startup-window";
 import { AppLockScreen } from "./components/AppLockScreen";
 import { QuickNotificationStack } from "./components/QuickNotificationStack";
 import { UpdateBanner, type UpdateInfo } from "./components/UpdateBanner";
@@ -1313,6 +1314,9 @@ export default function App() {
   useEffect(() => {
     if (locked !== false) setWorkspaceReady(false);
   }, [locked]);
+  useEffect(() => {
+    if (locked === true || (locked === false && workspaceReady)) revealNativeStartup();
+  }, [locked, workspaceReady]);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) {
       setLocked(false);

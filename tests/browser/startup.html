@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="UTF-8" />
+<title>Native startup event fixture</title>
+<body>
+<div id="root"></div>
+<script type="module">
+  import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+  const label = new URLSearchParams(location.search).get("label") || "main";
+  window.isTauri = true;
+  mockWindows(label);
+  const events = [];
+  mockIPC((command, args) => {
+    if (command === "plugin:event|emit") events.push(args.event);
+  });
+  const { revealNativeStartup } = await import("../../src/lib/native-startup-window.ts");
+  window.startupTest = {
+    events,
+    ready: () => revealNativeStartup(),
+    recovery: () => {
+      document.getElementById("root").innerHTML = '<main class="startup-recovery" role="alert">Recuperação de inicialização</main>';
+    },
+  };
+</script>
+</body>
+</html>
