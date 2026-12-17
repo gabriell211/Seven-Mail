@@ -1,0 +1,5 @@
+.startup-recovery{min-height:100%;display:grid;place-content:center;padding:32px;background:var(--bg);color:var(--text);text-align:center;overflow:auto}
+.startup-recovery section{width:min(100%,580px);padding:32px;border:1px solid var(--line2);border-radius:16px;background:var(--solid);text-align:left;box-shadow:var(--shadow)}
+.startup-recovery h1{font-size:24px;margin:0 0 16px;letter-spacing:-.03em}
+.startup-recovery p{font-size:15px;line-height:1.55;margin:12px 0;color:var(--text)}
+.startup-recovery small{display:block;margin-top:24px;color:var(--muted);overflow-wrap:anywhere}
