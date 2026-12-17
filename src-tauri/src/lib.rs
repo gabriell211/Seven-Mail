@@ -1,3 +1,4 @@
+mod startup_window;
 mod app_lock;
 mod cloud_binding;
 mod gemini;
@@ -1517,11 +1518,7 @@ pub fn run() {
     startup_diagnostics::mark("tauri_builder");
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            startup_window::focus_active(app);
             let requests = argv.into_iter().skip(1).collect::<Vec<_>>();
             if !requests.is_empty() {
                 let _ = app.emit("seven-mail:desktop-open", requests);
@@ -1537,6 +1534,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_drag::init())
+        .plugin(startup_window::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("Seven Mail")
@@ -1580,11 +1578,7 @@ pub fn run() {
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.unminimize();
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        startup_window::focus_active(app);
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -1607,6 +1601,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "splash" {
+                    api.prevent_close();
+                    window.app_handle().exit(0);
+                    return;
+                }
                 let state = window.state::<DesktopState>();
                 let close_to_tray = state
                     .close_to_tray
