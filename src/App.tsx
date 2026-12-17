@@ -803,7 +803,7 @@ function MailView({transferDetails,onEditRemoteDraft,onEmptyRemoteFolder,onPerma
           >
             <Icon name={folderIcon(item.role)} size={17}/><span>{item.name}</span>{unread>0&&<b>{unread}</b>}
           </button>;
-          if(item.role!=="custom"||!activeAccount) return <div className="organizer-row folder-organizer" key={item.path}>{button}<div className="folder-actions"><button className={favoriteFolderPaths.includes(item.path)?"organizer-delete active":"organizer-delete"} aria-label={`Favoritar ${item.name}`} onClick={()=>onToggleFolderFavorite?.(item)}><Icon name="star" size={12}/></button></div></div>;
+          if(item.role!=="custom"||!activeAccount||item.path.startsWith("local:outlook:")) return <div className="organizer-row folder-organizer" key={item.path}>{button}<div className="folder-actions"><button className={favoriteFolderPaths.includes(item.path)?"organizer-delete active":"organizer-delete"} aria-label={`Favoritar ${item.name}`} onClick={()=>onToggleFolderFavorite?.(item)}><Icon name="star" size={12}/></button></div></div>;
           return <div className="organizer-row folder-organizer" key={item.path}>{button}<div className="folder-actions"><button className={favoriteFolderPaths.includes(item.path)?"organizer-delete active":"organizer-delete"} aria-label={`Favoritar ${item.name}`} onClick={()=>onToggleFolderFavorite?.(item)}><Icon name="star" size={12}/></button><button className="organizer-delete" title="Nova subpasta" aria-label={`Nova subpasta em ${item.name}`} onClick={()=>onCreateSubfolder?.(item)}><Icon name="plus" size={12}/></button><button className="organizer-delete" title="Mover acima" onClick={()=>onReorderFolder?.(item,-1)}>↑</button><button className="organizer-delete" title="Mover abaixo" onClick={()=>onReorderFolder?.(item,1)}>↓</button><button className="organizer-delete folder-edit" aria-label={`Renomear ${item.name}`} onClick={()=>onRenameFolder?.(item)}><Icon name="settings" size={12}/></button><button className="organizer-delete" aria-label={`Excluir ${item.name}`} onClick={()=>onDeleteFolder?.(item)}><Icon name="x" size={12}/></button></div></div>;
         })}
       </nav>);
@@ -1097,12 +1097,25 @@ function SettingsView({settings,onChange,runtime,accounts,activeAccountId,onAcco
     const selected=await open({
       multiple:false,
       directory:false,
-      filters:[{name:"Arquivo PST",extensions:["pst"]}],
+      filters:[{name:"Arquivos Outlook (PST e OST)",extensions:["pst","ost"]}],
     });
     if(!selected||Array.isArray(selected)) return;
-    const count=await bridge.importPst(account.id,selected);
-    window.alert(count===1?"1 item importado do PST.":`${count} itens importados do PST (mensagens, contatos, calendários ou tarefas).`);
-    window.location.reload();
+    if(!window.confirm("Importar uma cópia local deste arquivo Outlook? O arquivo original não será alterado. Importar novamente pode duplicar itens.")) return;
+    try {
+      const report=await bridge.importPst(account.id,selected);
+      const notes=[
+        `${report.imported} item(ns) recuperado(s) do ${report.format.toUpperCase()}.`,
+        report.skippedItems>0?`${report.skippedItems} item(ns) não recuperado(s).`:null,
+        report.skippedFolders>0?`${report.skippedFolders} pasta(s) não acessível(is).`:null,
+        report.unavailableAttachments>0?`${report.unavailableAttachments} anexo(s) indisponível(is) ou não suportado(s).`:null,
+        report.namedPropertiesUnavailable?"Algumas propriedades de calendário, categorias e contatos não puderam ser lidas.":null,
+        "As mensagens importadas aparecem nas pastas Importado PST/OST. O arquivo original foi preservado."
+      ].filter(Boolean);
+      window.alert(notes.join("\n"));
+      window.location.reload();
+    } catch(error) {
+      window.alert(`Não foi possível concluir a importação: ${String(error)}`);
+    }
   }
 
   async function exportPstArchive() {
@@ -1286,7 +1299,7 @@ function SettingsView({settings,onChange,runtime,accounts,activeAccountId,onAcco
     <CorporatePoliciesPanel accounts={accounts}/>
       </>,
       data:<>
-    <div className="settings-row"><div><h3>Dados locais</h3><p>Cache pode ser limpo sem tocar na fila de saída. Backup inclui workspace, preferências e metadados das contas; senhas ficam somente no Keyring.</p></div><div className="paths"><span><b>Dados</b>{runtime?.dataDir||"Carregando..."}</span><span><b>Cache</b>{runtime?.cacheDir||"Carregando..."}</span><span><b>Fila</b>{runtime?.queueDir||"Carregando..."}</span><div className="data-actions"><button className="secondary" onClick={()=>void exportBackup(false)}><Icon name="download" size={14}/> Exportar backup</button><button className="secondary" onClick={()=>void exportBackup(true)}><Icon name="lock" size={14}/> Backup criptografado</button><button className="secondary" onClick={()=>void importBackup()}><Icon name="upload" size={14}/> Restaurar backup</button><button className="secondary" onClick={()=>void importPstArchive()}><Icon name="upload" size={14}/> Importar PST</button><button className="secondary" onClick={()=>void exportPstArchive()}><Icon name="download" size={14}/> Exportar PST</button><button className="secondary" onClick={()=>bridge.clearCache()}>Limpar apenas cache</button><button className="danger-link" onClick={()=>void secureWipeLocalData()}>Limpeza segura</button></div></div></div>
+    <div className="settings-row"><div><h3>Dados locais</h3><p>Cache pode ser limpo sem tocar na fila de saída. Backup inclui workspace, preferências e metadados das contas; senhas ficam somente no Keyring.</p></div><div className="paths"><span><b>Dados</b>{runtime?.dataDir||"Carregando..."}</span><span><b>Cache</b>{runtime?.cacheDir||"Carregando..."}</span><span><b>Fila</b>{runtime?.queueDir||"Carregando..."}</span><div className="data-actions"><button className="secondary" onClick={()=>void exportBackup(false)}><Icon name="download" size={14}/> Exportar backup</button><button className="secondary" onClick={()=>void exportBackup(true)}><Icon name="lock" size={14}/> Backup criptografado</button><button className="secondary" onClick={()=>void importBackup()}><Icon name="upload" size={14}/> Restaurar backup</button><button className="secondary" onClick={()=>void importPstArchive()}><Icon name="upload" size={14}/> Importar PST/OST</button><button className="secondary" onClick={()=>void exportPstArchive()}><Icon name="download" size={14}/> Exportar PST</button><button className="secondary" onClick={()=>bridge.clearCache()}>Limpar apenas cache</button><button className="danger-link" onClick={()=>void secureWipeLocalData()}>Limpeza segura</button></div></div></div>
       </>,
       cloud:<>
     <CloudPanel/>
@@ -1391,7 +1404,17 @@ function UnlockedApp() {
   const nextNotificationAt=useRef(0);
   const [updateInfo,setUpdateInfo] = useState<UpdateInfo>();
   const dismissedUpdate = useRef<{version:string;at:number}|null>(null);
-  const [mailFolders,setMailFolders] = useState<MailFolder[]>(FALLBACK_FOLDERS);
+  const [remoteMailFolders,setMailFolders] = useState<MailFolder[]>(FALLBACK_FOLDERS);
+  // Archive folders are local snapshots, never IMAP paths.
+  const mailFolders=useMemo(()=>{
+    const archiveFolders=new Map<string,MailFolder>();
+    for(const message of messages){
+      if(message.remoteId||!(message.sourceFormat==="ost"||message.sourceFormat==="pst")||!/^Importado (PST|OST)\//.test(message.folder))continue;
+      const path=`local:outlook:${message.folder}`;
+      archiveFolders.set(path,{name:message.folder,path,role:"custom"});
+    }
+    return [...remoteMailFolders,...Array.from(archiveFolders.values()).sort((a,b)=>a.name.localeCompare(b.name,"pt-BR"))];
+  },[messages,remoteMailFolders]);
   const [selectedFolder,setSelectedFolder] = useState<MailFolder>(FALLBACK_FOLDERS[0]);
   const mailboxNavigation=useRef<{accountId:string;folder:MailFolder}|null>(null);
   const [runtime,setRuntime] = useState<RuntimeInfo>();
@@ -1516,7 +1539,7 @@ function UnlockedApp() {
   }
 
   async function createCustomFolder(parent?:MailFolder) {
-    if (!activeAccount) return;
+    if (!activeAccount || parent?.path.startsWith("local:outlook:")) return;
     const name = window.prompt(parent?`Nome da subpasta de "${parent.name}"`:"Nome da nova pasta")?.trim();
     if (!name) return;
 
@@ -1536,7 +1559,7 @@ function UnlockedApp() {
   }
 
   async function renameCustomFolder(folder: MailFolder) {
-    if (!activeAccount || folder.role!=="custom") return;
+    if (!activeAccount || folder.role!=="custom" || folder.path.startsWith("local:outlook:")) return;
     const name = window.prompt("Novo nome da pasta",folder.path)?.trim();
     if (!name || name===folder.path) return;
     await bridge.renameFolder(activeAccount.id,folder.path,folder.name,name);
@@ -1549,7 +1572,7 @@ function UnlockedApp() {
   }
 
   async function deleteCustomFolder(folder: MailFolder) {
-    if (!activeAccount || folder.role!=="custom") return;
+    if (!activeAccount || folder.role!=="custom" || folder.path.startsWith("local:outlook:")) return;
     if (!window.confirm(`Excluir a pasta "${folder.name}" e as mensagens nela?`)) return;
     await bridge.deleteFolder(activeAccount.id,folder.path,folder.name);
     const folders = await refreshActiveFolders(activeAccount);
@@ -1560,6 +1583,7 @@ function UnlockedApp() {
   }
 
   async function moveToFolder(message: MailMessage, target: MailFolder) {
+    if(target.path.startsWith("local:outlook:")){window.alert("Pastas importadas são cópias locais, sem operações IMAP.");return;}
     try{
       const updated = await bridge.moveMessageToFolder(message.accountId,message.id,target.path,target.name);
       setMessages(current=>current.map(item=>messageKey(item)===messageKey(updated)?updated:item));
@@ -1570,6 +1594,7 @@ function UnlockedApp() {
   }
 
   async function copyToFolder(message: MailMessage, target: MailFolder) {
+    if(target.path.startsWith("local:outlook:")){window.alert("Pastas importadas são cópias locais, sem operações IMAP.");return;}
     await bridge.copyMessageToFolder(message.accountId,message.id,target.path);
     void bridge.flushMailActions(message.accountId).catch(() => undefined);
   }
@@ -3084,6 +3109,7 @@ function UnlockedApp() {
   }
 
   function requestMailbox(accountId:string,path:string,label:string,priority:SyncPriority=1):Promise<number> {
+    if(path.startsWith("local:outlook:"))return Promise.resolve(0);
     return scheduleMailbox(accountId,path,priority,async()=>{
       const account=latestAccounts.current.find(item=>item.id===accountId&&!item.muted);
       if(!account||!navigator.onLine)return 0;

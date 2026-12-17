@@ -1218,14 +1218,16 @@ fn export_pst(account_id: Option<String>, path: String) -> Result<usize, String>
 }
 
 #[tauri::command]
-fn import_pst(account_id: String, path: String) -> Result<usize, String> {
-    app_lock::require_unlocked()?;
-    let paths = AppPaths::resolve()?;
-    let account = storage::list_accounts(&paths)?
-        .into_iter()
-        .find(|item| item.id == account_id)
-        .ok_or_else(|| "Conta não encontrada.".to_string())?;
-    interchange::import_pst(&paths, &account, &path)
+async fn import_pst(account_id: String, path: String) -> Result<interchange::ArchiveImportReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app_lock::require_unlocked()?;
+        let paths = AppPaths::resolve()?;
+        let account = storage::list_accounts(&paths)?
+            .into_iter()
+            .find(|item| item.id == account_id)
+            .ok_or_else(|| "Conta não encontrada.".to_string())?;
+        interchange::import_pst(&paths, &account, &path)
+    }).await.map_err(|error| format!("Falha ao importar arquivo Outlook: {error}"))?
 }
 
 #[tauri::command]

@@ -100,7 +100,7 @@ export interface MailMessage {
   isMuted?: boolean;
   isPhishing?: boolean;
   isImportant?: boolean;
-  sourceFormat?: "msg" | "oft" | "eml" | "pst";
+  sourceFormat?: "msg" | "oft" | "eml" | "pst" | "ost";
 }
 
 export interface QueueOperation {
@@ -474,4 +474,13 @@ export interface ProfileItem {
   accountIds: string[];
   settings: Partial<AppSettings>;
   isDefault?: boolean;
+}
+
+export interface ArchiveImportReport {
+  format: "pst" | "ost";
+  imported: number;
+  skippedItems: number;
+  skippedFolders: number;
+  unavailableAttachments: number;
+  namedPropertiesUnavailable: boolean;
 }
