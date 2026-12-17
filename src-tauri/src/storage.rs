@@ -18,12 +18,44 @@ pub struct AppPaths {
     pub failed: PathBuf,
 }
 
+// A packaged desktop app otherwise sees a merged real/virtual AppData view.
+// Address the existing per-package Roaming cache directly (no reset or copy),
+// so a standalone install cannot inject its marker, queue or cache into MSIX.
+#[cfg(target_os = "windows")]
+fn packaged_data_root() -> Result<Option<PathBuf>, String> {
+    use windows_sys::Win32::{
+        Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
+        Storage::Packaging::Appx::GetCurrentPackageFamilyName,
+    };
+    // SAFETY: the first call supplies a null buffer to obtain its required size.
+    let mut length = 0u32;
+    let result = unsafe { GetCurrentPackageFamilyName(&mut length, std::ptr::null_mut()) };
+    if result == APPMODEL_ERROR_NO_PACKAGE { return Ok(None); }
+    if result != ERROR_INSUFFICIENT_BUFFER || length == 0 || length > 256 {
+        return Err("Não foi possível identificar o pacote MSIX.".into());
+    }
+    let mut value = vec![0u16; length as usize];
+    // SAFETY: value has the length requested by Windows, including the terminator.
+    let result = unsafe { GetCurrentPackageFamilyName(&mut length, value.as_mut_ptr()) };
+    if result != ERROR_SUCCESS { return Err("Identidade do pacote MSIX indisponível.".into()); }
+    let end = value.iter().position(|&ch| ch == 0).ok_or_else(|| "Identidade do pacote inválida.".to_string())?;
+    let family = String::from_utf16(&value[..end]).map_err(|_| "Identidade do pacote inválida.".to_string())?;
+    if family.is_empty() || !family.bytes().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'.' | b'-' | b'_')) {
+        return Err("Identidade do pacote inválida.".into());
+    }
+    let local = dirs::data_local_dir().ok_or_else(|| "Não foi possível localizar o diretório LOCALAPPDATA.".to_string())?;
+    Ok(Some(local.join("Packages").join(family).join("LocalCache").join("Roaming").join("Seven Mail")))
+}
+
 impl AppPaths {
     pub fn data_root() -> Result<PathBuf, String> {
         #[cfg(target_os = "windows")]
-        let root = dirs::data_dir()
-            .ok_or_else(|| "Não foi possível localizar o diretório APPDATA.".to_string())?
-            .join("Seven Mail");
+        let root = match packaged_data_root()? {
+            Some(root) => root,
+            None => dirs::data_dir()
+                .ok_or_else(|| "Não foi possível localizar o diretório APPDATA.".to_string())?
+                .join("Seven Mail"),
+        };
 
         #[cfg(not(target_os = "windows"))]
         let root = dirs::data_local_dir()
