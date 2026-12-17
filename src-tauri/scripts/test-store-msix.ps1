@@ -24,10 +24,22 @@ $cert = $null
 $package = $null
 $appProcess = $null
 $appPid = 0
+$legacyRoot = Join-Path $env:APPDATA 'Seven Mail'
+$legacyMarker = Join-Path $legacyRoot '.encrypted-v1'
+$legacyFixtureCreated = $false
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 try {
     if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'MSIX activation requires an interactive Windows user session.' }
     if (Get-AppxPackage -Name $qaIdentity) { throw 'Existing QA package detected; refusing to overwrite prior data.' }
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'AppData isolation fixture requires a fresh GitHub-hosted runner.'
+    }
+    if (Test-Path -LiteralPath $legacyRoot) { throw 'Standalone AppData already exists; refusing to touch it.' }
+    New-Item -ItemType Directory -Path $legacyRoot | Out-Null
+    $legacyFixtureCreated = $true
+    [System.IO.File]::WriteAllText($legacyMarker, 'standalone-fixture-do-not-import')
+    $legacyHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $legacyMarker).Hash
+    Record 'Created synthetic standalone AppData outside package (no account data)'
     $sdkRoot = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits/10/bin'
     $sdk = Get-ChildItem -LiteralPath $sdkRoot -Directory |
         Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
@@ -77,30 +89,64 @@ public static class SevenMailQaActivation {
 }
 '@
     $appId = "$($package.PackageFamilyName)!SevenMail"
-    Record "Activating $appId"
-    $appPid = [int][SevenMailQaActivation]::Start($appId)
-    Record "Activation returned PID $appPid"
-    if ($appPid -le 0) { throw 'Packaged activation did not return a valid process ID.' }
-    $appProcess = [System.Diagnostics.Process]::GetProcessById($appPid)
-    $null = $appProcess.Handle
-    $deadline = (Get-Date).AddSeconds(45)
-    $visibleSince = $null
-    while ((Get-Date) -lt $deadline -or $visibleSince) {
-        $appProcess.Refresh()
-        if ($appProcess.HasExited) {
-            throw "Seven Mail exited during smoke test: $($appProcess.ExitCode)"
+    $startupPaths = @(
+        (Join-Path $env:LOCALAPPDATA 'Seven Mail/Diagnostics/startup.log'),
+        (Join-Path $env:LOCALAPPDATA ("Packages/"+$package.PackageFamilyName+"/LocalCache/Local/Seven Mail/Diagnostics/startup.log"))
+    )
+    $packageMarker = Join-Path $env:LOCALAPPDATA ("Packages/"+$package.PackageFamilyName+"/LocalCache/Roaming/Seven Mail/.encrypted-v1")
+    function Confirm-AppReady([string]$Scenario) {
+        Record "Activating $appId ($Scenario)"
+        $script:appPid = [int][SevenMailQaActivation]::Start($appId)
+        Record "Activation returned PID $appPid"
+        if ($appPid -le 0) { throw 'Packaged activation did not return a valid process ID.' }
+        $script:appProcess = [System.Diagnostics.Process]::GetProcessById($appPid)
+        $null = $appProcess.Handle
+        $deadline = (Get-Date).AddSeconds(60)
+        $visibleSince = $null
+        $setupReady = $false
+        $passed = $false
+        while ((Get-Date) -lt $deadline -or $visibleSince) {
+            $appProcess.Refresh()
+            if ($appProcess.HasExited) { throw "Seven Mail exited ($Scenario): $($appProcess.ExitCode)" }
+            if (-not $setupReady) {
+                foreach ($path in $startupPaths) {
+                    if (Test-Path -LiteralPath $path -PathType Leaf) {
+                        $found = Select-String -LiteralPath $path -Pattern "pid=$appPid\s+version=\S+\s+stage=setup_complete\s+status=reached" -Quiet
+                        if ($found) { $setupReady = $true; Record 'Native storage, recovery and tray setup completed'; break }
+                    }
+                }
+            }
+            $window = $appProcess.MainWindowHandle
+            $visible = $window -ne [IntPtr]::Zero -and [SevenMailQaActivation]::IsWindowVisible($window)
+            # A visible recovery/loading screen is not sufficient to pass.
+            if ($visible -and $setupReady) {
+                if (-not $visibleSince) { $visibleSince = Get-Date; Record 'Main window visible after native setup' }
+                if (((Get-Date)-$visibleSince).TotalSeconds -ge 20) {
+                    Record "Passed [$Scenario]: visible window remained active for 20 seconds"
+                    $passed = $true
+                    break
+                }
+            } elseif ($visibleSince) {
+                throw "Main window disappeared during $Scenario."
+            }
+            Start-Sleep -Milliseconds 500
         }
-        $window = $appProcess.MainWindowHandle
-        $visible = $window -ne [IntPtr]::Zero -and [SevenMailQaActivation]::IsWindowVisible($window)
-        if ($visible) {
-            if (-not $visibleSince) { $visibleSince = Get-Date; Record 'Main window visible' }
-            if (((Get-Date)-$visibleSince).TotalSeconds -ge 20) { Record 'Passed: visible window remained active for 20 seconds'; break }
-        } else {
-            if ($visibleSince) { throw 'Main window disappeared during smoke test.' }
-        }
-        Start-Sleep -Milliseconds 500
+        if (-not $passed) { throw "Timed out waiting for native setup and visible window ($Scenario)." }
     }
-    if (-not $visibleSince) { throw 'Timed out before a visible Seven Mail window appeared.' }
+    Confirm-AppReady 'first launch with pre-existing standalone AppData'
+    if (-not (Test-Path -LiteralPath $packageMarker -PathType Leaf)) { throw 'No authenticated package-private AppData marker found.' }
+    $packageHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $packageMarker).Hash
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $legacyMarker).Hash -ne $legacyHash) { throw 'MSIX altered standalone AppData.' }
+    # Relaunch exactly the same package with its existing storage and vault key.
+    $appProcess.Kill()
+    if (-not $appProcess.WaitForExit(10000)) { throw 'QA process did not exit before relaunch.' }
+    $appProcess.Dispose()
+    $appProcess = $null
+    Start-Sleep -Seconds 1
+    Confirm-AppReady 'relaunch with existing private and standalone AppData'
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $packageMarker).Hash -ne $packageHash) { throw 'MSIX changed its authenticated marker on restart.' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $legacyMarker).Hash -ne $legacyHash) { throw 'MSIX altered standalone AppData.' }
+    Record 'Passed both AppData isolation and restart without resetting local encryption state'
 } catch {
     Record "FAIL: $($_.Exception.Message)"
     try {
@@ -136,6 +182,15 @@ public static class SevenMailQaActivation {
     if ($cert) {
         Remove-Item -LiteralPath ("Cert:\LocalMachine\TrustedPeople\"+$cert.Thumbprint) -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath ("Cert:\CurrentUser\My\"+$cert.Thumbprint) -ErrorAction SilentlyContinue
+    }
+    if ($legacyFixtureCreated) {
+        Remove-Item -LiteralPath $legacyMarker -ErrorAction SilentlyContinue
+        try {
+            # Only remove the empty fixture directory created by this script.
+            if (@(Get-ChildItem -LiteralPath $legacyRoot -Force).Count -eq 0) {
+                Remove-Item -LiteralPath $legacyRoot -ErrorAction Stop
+            }
+        } catch { Record 'Standalone fixture cleanup failed' }
     }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
