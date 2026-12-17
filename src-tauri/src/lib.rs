@@ -1621,7 +1621,7 @@ pub fn run() {
             }
         })
         .invoke_handler({
-            let handler = tauri::generate_handler![
+            let handler: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
             startup_status,
             gemini::gemini_status,
             cloud_storage::external_storage_status,
@@ -1750,7 +1750,7 @@ pub fn run() {
             search_workspace,
             export_workspace,
             import_workspace
-            ];
+            ]);
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 if !startup_diagnostics::is_ready() && invoke.message.command() != "startup_status" {
                     invoke.resolver.reject("Dados locais indisponíveis. Consulte a recuperação de inicialização.");
