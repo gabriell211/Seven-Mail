@@ -11,7 +11,7 @@ const rule = (selector: string): string => {
 
 test("the desktop grid has an explicit bounded row at every UI scale", () => {
   assert.match(rule(".app-shell"), /height:calc\(100vh\s*\/\s*var\(--ui-scale,1\)\)/);
-  assert.match(rule(".app-shell"), /grid-template-rows:minmax\(0,1fr\)/);
+  assert.match(rule(".app-shell"), /grid-template-rows:auto minmax\(0,1fr\)/);
   assert.match(rule(".main"), /min-height:0/);
   assert.match(rule(".content"), /min-height:0/);
 });

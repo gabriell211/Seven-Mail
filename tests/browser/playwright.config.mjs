@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: ["composer.spec.mjs", "startup.spec.mjs"],
+  testMatch: ["composer.spec.mjs", "startup.spec.mjs", "desktop-header.spec.mjs"],
   timeout: 30_000,
   retries: 0,
   workers: 1,

@@ -29,7 +29,7 @@ test("the queue distinguishes waiting, retry and uncertain delivery",()=>{
 test("transfer diagnostics are available on demand outside the top bar",()=>{
  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
  assert.ok(app.includes('className="mail-transfer-status"'));
- const topbar=app.slice(app.indexOf('<header className="topbar"'),app.indexOf('<div className="content" role="region"'));
+ const topbar=app.slice(app.indexOf('<header className="topbar desktop-header"'),app.indexOf('</header>\n    <aside className="nav-rail"'));
  assert.ok(topbar.includes('className="theme-toggle"')||topbar.includes('className="icon-button theme-toggle"'));
  assert.ok(!topbar.includes('mail-transfer-status'));
  assert.match(app,/<CommandMenu label="Mais comandos" className="ribbon-more">\s*\{transferDetails\}/);

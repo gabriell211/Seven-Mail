@@ -37,7 +37,8 @@ import { countUnreadByFolder, isUnreadMessage, mailboxMessages, readExpandedMail
 import { messageKey, findSelectedMessage, resolveMessageFocus, selectionAfterAction, type MessageFocus, type MessageIdentity } from "./lib/message-selection";
 import { ConnectionError } from "./components/ConnectionError";
 import { SettingsAbout } from "./components/SettingsAbout";
-import { SettingsNavigation, AppearanceSettings } from "./components/SettingsNavigation";
+import { SettingsNavigation, AppearanceSettings, type SettingsCategory } from "./components/SettingsNavigation";
+import { DesktopMenu } from "./components/DesktopMenu";
 import { applyAccent } from "./lib/accent-theme";
 import { LaunchScreen } from "./components/LaunchScreen";
 import { revealNativeStartup } from "./lib/native-startup-window";
@@ -1013,7 +1014,7 @@ function RulesView() {
   </div></Workspace>;
 }
 
-function SettingsView({settings,onChange,runtime,accounts,activeAccountId,onAccountsChange,signatures,onSaveSignature,onDeleteSignature,profiles,activeProfileId,onActivateProfile,onSaveProfile,onDeleteProfile,onUpdateInfo}:{settings:AppSettings;onChange:(s:AppSettings)=>void;runtime?:RuntimeInfo;accounts:AccountProfile[];activeAccountId?:string;onAccountsChange:(accounts:AccountProfile[])=>void;signatures:SignatureItem[];onSaveSignature:(signature:SignatureItem)=>Promise<void>;onDeleteSignature:(signature:SignatureItem)=>Promise<void>;profiles:ProfileItem[];activeProfileId?:string;onActivateProfile:(profile:ProfileItem|null)=>void;onSaveProfile:(profile:ProfileItem)=>Promise<void>;onDeleteProfile:(profile:ProfileItem)=>Promise<void>;onUpdateInfo:(info:UpdateInfo)=>void}) {
+function SettingsView({initialCategory,settings,onChange,runtime,accounts,activeAccountId,onAccountsChange,signatures,onSaveSignature,onDeleteSignature,profiles,activeProfileId,onActivateProfile,onSaveProfile,onDeleteProfile,onUpdateInfo}:{initialCategory?:SettingsCategory;settings:AppSettings;onChange:(s:AppSettings)=>void;runtime?:RuntimeInfo;accounts:AccountProfile[];activeAccountId?:string;onAccountsChange:(accounts:AccountProfile[])=>void;signatures:SignatureItem[];onSaveSignature:(signature:SignatureItem)=>Promise<void>;onDeleteSignature:(signature:SignatureItem)=>Promise<void>;profiles:ProfileItem[];activeProfileId?:string;onActivateProfile:(profile:ProfileItem|null)=>void;onSaveProfile:(profile:ProfileItem)=>Promise<void>;onDeleteProfile:(profile:ProfileItem)=>Promise<void>;onUpdateInfo:(info:UpdateInfo)=>void}) {
   const set = <K extends keyof AppSettings>(key:K,value:AppSettings[K])=>onChange({...settings,[key]:value});
 
   function toggleWorkDay(day:number){
@@ -1242,7 +1243,7 @@ function SettingsView({settings,onChange,runtime,accounts,activeAccountId,onAcco
     set("quickSteps",(settings.quickSteps??[]).filter((step)=>step.id!==id));
   }
 
-    return <SettingsNavigation sections={{
+    return <SettingsNavigation initialCategory={initialCategory} sections={{
       general:<>
     <div className="settings-row"><div><h3>Menu lateral</h3><p>Escolha a ordem e quais áreas ficam visíveis no menu principal.</p></div><div className="nav-customizer">{(settings.navOrder??NAV.map((item)=>item.id)).map((id,index,order)=>{const item=NAV.find((nav)=>nav.id===id);if(!item)return null;const hidden=(settings.hiddenNavItems??[]).includes(id);return <article key={id}><Icon name={item.icon} size={14}/><span>{item.label}</span><label><input type="checkbox" aria-label={`Mostrar ${item.label}`} checked={!hidden} disabled={id==="settings"} onChange={()=>toggleNavItem(id)}/> Visível</label><button type="button" className="icon-button" aria-label={`Mover ${item.label} para cima`} title="Mover para cima" disabled={index===0} onClick={()=>moveNavItem(id,-1)}>↑</button><button type="button" className="icon-button" aria-label={`Mover ${item.label} para baixo`} title="Mover para baixo" disabled={index===order.length-1} onClick={()=>moveNavItem(id,1)}>↓</button></article>;})}</div></div>
     <div className="settings-row"><div><h3>Atalhos de teclado</h3><p>Personalize os atalhos principais. Use formatos como <code>ctrl+n</code>, <code>shift+r</code> ou <code>delete</code>.</p></div><div className="shortcut-grid">{([
@@ -1396,6 +1397,13 @@ function UnlockedApp({ onBootReady }: { onBootReady: (ready: boolean) => void })
   const launchMessageId = launchParams.get("message") ?? undefined;
   const launchAccountId = launchParams.get("account") ?? undefined;
   const [section,setSection] = useState<AppSection>("mail");
+  const [ribbonCollapsed,setRibbonCollapsed]=useState(false);
+  const [settingsTarget,setSettingsTarget]=useState<{category:SettingsCategory;revision:number}>({category:"appearance",revision:0});
+  function openSettings(category:SettingsCategory){
+    setSettingsTarget(current=>({category,revision:current.revision+1}));
+    setSection("settings");
+    setGlobalSearchOpen(false);
+  }
   const [meetingDraft,setMeetingDraft]=useState<CalendarEvent|null>(null);
   const [geminiOpen,setGeminiOpen]=useState(false);
   const [geminiSelectedMail,setGeminiSelectedMail]=useState<MailMessage>();
@@ -1521,7 +1529,7 @@ function UnlockedApp({ onBootReady }: { onBootReady: (ready: boolean) => void })
   useEffect(()=>{
     if(!bootReady) return;
     document.title=unreadBadgeCount>0?`(${unreadBadgeCount}) Seven Mail`:"Seven Mail";
-    void getCurrentWindow().setBadgeCount(unreadBadgeCount>0?unreadBadgeCount:undefined).catch(()=>undefined);
+    if("__TAURI_INTERNALS__" in window)void getCurrentWindow().setBadgeCount(unreadBadgeCount>0?unreadBadgeCount:undefined).catch(()=>undefined);
   },[bootReady,unreadBadgeCount]);
 
   async function loadWorkspaceCollection<T>(kind: WorkspaceKind): Promise<T[]> {
@@ -3718,27 +3726,30 @@ function UnlockedApp({ onBootReady }: { onBootReady: (ready: boolean) => void })
     setSearchHistory([]);
   }
 
-  return <><a className="skip-link" href="#seven-mail-main">Pular para o conteúdo</a><div className="app-shell">
-    <aside className="nav-rail" aria-label="Navegação principal">
-      <div className="rail-brand"><BrandLogo variant="rail"/></div>
-      <nav>{navItems.map(item=><button key={item.id} className={section===item.id?"nav-item active":"nav-item"} title={item.label} onClick={()=>setSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav>
-      <AccountSwitcher accounts={profileAccounts} activeId={unified?"__all__":activeAccount?.id} onSelect={id=>{mailboxNavigation.current=null;setActiveId(id);setSection("mail");setSearch("");setFocusMessageId(undefined);}} onAdd={()=>setAccountOpen(true)} onManage={()=>setSection("settings")}/>
-    </aside>
-    <main className={geminiOpen?"main gemini-open":"main"} id="seven-mail-main" tabIndex={-1}>
-      <header className="topbar" data-tauri-drag-region>
-        <div className="product"><strong>Seven Mail</strong><span>{NAV.find(n=>n.id===section)?.label}</span></div>
-        <label className="search"><Icon name="search" size={17}/><input list="seven-mail-search-suggestions" value={search} onFocus={()=>setGlobalSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setGlobalSearchOpen(true);}} onKeyDown={e=>{if(e.key==="Enter"){commitSearchHistory();setGlobalSearchOpen(true);}else if(e.key==="Escape"){setGlobalSearchOpen(false);}}} placeholder="Pesquisar em todo o Seven Mail..."/><kbd>Ctrl K</kbd></label><datalist id="seven-mail-search-suggestions">{searchSuggestions.map((value)=><option value={value} key={value}/>)}</datalist>{section==="mail"&&search.trim()&&<button className="icon-button save-search-button" title="Salvar pesquisa" aria-label="Salvar pesquisa" onClick={()=>void saveCurrentSearch()}><Icon name="star" size={17}/></button>}
-        {lockConfigured&&<div className="top-actions">{lockConfigured&&<button className="icon-button" title="Bloquear agora" onClick={()=>void lockNativeApp().catch((error)=>window.alert(String(error)))}><Icon name="lock" size={17}/></button>}</div>}
-        {undoSend&&<button type="button" className="secondary transfer-undo" onClick={()=>void undoQueuedSend()} title="Cancelar envio pendente">Desfazer envio</button>}
-        <button type="button" className="icon-button theme-toggle" title={effectiveTheme==="dark"?"Ativar tema claro":"Ativar tema escuro"} aria-label="Alternar tema escuro" aria-pressed={effectiveTheme==="dark"} onClick={toggleTheme}><Icon name={effectiveTheme==="dark"?"sun":"moon"} size={19}/></button>
-        <button type="button" className="gemini-trigger" aria-label="Google Gemini" title="Google Gemini" aria-expanded={geminiOpen} aria-haspopup="dialog" disabled={geminiConnectionMode!==null} onClick={()=>{if(geminiOpen)setGeminiOpen(false);else setGeminiConnectionMode("connect");}}><GeminiMark/><span>Gemini</span></button>
+  return <><a className="skip-link" href="#seven-mail-main">Pular para o conteúdo</a><div className={ribbonCollapsed?"app-shell ribbon-collapsed":"app-shell"}>
+    <header className="topbar desktop-header" aria-label="Barra de ferramentas" onPointerDown={event=>{if(event.target instanceof Element&&!event.target.closest(".desktop-header-search"))setGlobalSearchOpen(false);}} onFocusCapture={event=>{if(event.target instanceof Element&&!event.target.closest(".desktop-header-search"))setGlobalSearchOpen(false);}}>
+      <DesktopMenu section={section} canSync={profileAccounts.length>0&&receiveCount===0} ribbonCollapsed={ribbonCollapsed} readingPane={settings.readingPane} onHome={()=>{setSection("mail");setGlobalSearchOpen(false);}} onAddAccount={()=>setAccountOpen(true)} onOpenSettings={openSettings} onSync={all=>void syncNow(all)} onToggleRibbon={()=>setRibbonCollapsed(value=>!value)} onReadingPane={pane=>setSettings(current=>({...current,readingPane:pane}))}/>
+      <div className="desktop-header-search">
+        <label className="search"><Icon name="search" size={17}/><input aria-label="Pesquisar em todo o Seven Mail" list="seven-mail-search-suggestions" value={search} onFocus={()=>setGlobalSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setGlobalSearchOpen(true);}} onKeyDown={e=>{if(e.key==="Enter"){commitSearchHistory();setGlobalSearchOpen(true);}else if(e.key==="Escape"){setGlobalSearchOpen(false);}}} placeholder="Pesquisar em todo o Seven Mail..."/><kbd>Ctrl K</kbd></label><datalist id="seven-mail-search-suggestions">{searchSuggestions.map((value)=><option value={value} key={value}/>)}</datalist>{section==="mail"&&search.trim()&&<button className="icon-button save-search-button" title="Salvar pesquisa" aria-label="Salvar pesquisa" onClick={()=>void saveCurrentSearch()}><Icon name="star" size={17}/></button>}
         {globalSearchOpen&&search.trim()&&<div className="global-search-popover">
-          <header><span><Icon name="search" size={15}/><b>Pesquisa global</b></span><button onClick={()=>setGlobalSearchOpen(false)}><Icon name="x" size={13}/></button></header>
+          <header><span><Icon name="search" size={15}/><b>Pesquisa global</b></span><button type="button" aria-label="Fechar pesquisa" onClick={()=>setGlobalSearchOpen(false)}><Icon name="x" size={13}/></button></header>
           <div className="global-search-group"><small>E-MAILS</small>{filtered.slice(0,6).map((message)=><button key={messageKey(message)} onClick={()=>{setActiveId(message.accountId);setFocusMessageId({id:message.id,accountId:message.accountId});setSection("mail");setGlobalSearchOpen(false);commitSearchHistory();}}><Icon name="mail" size={14}/><span><b>{message.subject||"(sem assunto)"}</b><small>{message.from.name||message.from.email}</small></span></button>)}{filtered.length===0&&<em>Nenhum e-mail encontrado.</em>}</div>
           <div className="global-search-group"><small>WORKSPACE</small>{workspaceSearchResults.slice(0,8).map((document)=><button key={`${document.kind}-${document.id}`} onClick={()=>{setSection(workspaceSection(document.kind));setGlobalSearchOpen(false);commitSearchHistory();}}><Icon name={document.kind==="calendar"?"calendar":document.kind==="contact"?"people":document.kind==="task"?"check":document.kind==="note"?"note":"settings"} size={14}/><span><b>{String((document.payload as Record<string,unknown>).title??(document.payload as Record<string,unknown>).displayName??(document.payload as Record<string,unknown>).name??document.kind)}</b><small>{document.kind}</small></span></button>)}{workspaceSearchResults.length===0&&<em>Nenhum item encontrado.</em>}</div>
           {searchHistory.length>0&&<footer><span>Histórico: {searchHistory.slice(0,4).join(" · ")}</span><button onClick={clearSearchHistory}>Limpar histórico</button></footer>}
         </div>}
-      </header>
+      </div>
+      <div className="desktop-header-actions">
+        {lockConfigured&&<button type="button" className="icon-button" title="Bloquear agora" aria-label="Bloquear agora" onClick={()=>void lockNativeApp().catch((error)=>window.alert(String(error)))}><Icon name="lock" size={17}/></button>}
+        {undoSend&&<button type="button" className="secondary transfer-undo" onClick={()=>void undoQueuedSend()} title="Cancelar envio pendente">Desfazer envio</button>}
+        <button type="button" className="icon-button theme-toggle" title={effectiveTheme==="dark"?"Ativar tema claro":"Ativar tema escuro"} aria-label="Alternar tema escuro" aria-pressed={effectiveTheme==="dark"} onClick={toggleTheme}><Icon name={effectiveTheme==="dark"?"sun":"moon"} size={19}/></button>
+        <button type="button" className="gemini-trigger" aria-label="Google Gemini" title="Google Gemini" aria-expanded={geminiOpen} aria-haspopup="dialog" disabled={geminiConnectionMode!==null} onClick={()=>{if(geminiOpen)setGeminiOpen(false);else setGeminiConnectionMode("connect");}}><GeminiMark/><span>Gemini</span></button>
+        <AccountSwitcher accounts={profileAccounts} activeId={unified?"__all__":activeAccount?.id} onSelect={id=>{mailboxNavigation.current=null;setActiveId(id);setSection("mail");setSearch("");setGlobalSearchOpen(false);setFocusMessageId(undefined);}} onAdd={()=>setAccountOpen(true)} onManage={()=>openSettings("accounts")}/>
+      </div>
+    </header>
+    <aside className="nav-rail" aria-label="Navegação principal">
+      <nav aria-label="Áreas do Seven Mail">{navItems.map(item=><button key={item.id} className={section===item.id?"nav-item active":"nav-item"} title={item.label} aria-label={item.label} aria-current={section===item.id?"page":undefined} onClick={()=>setSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav>
+    </aside>
+    <main className={geminiOpen?"main gemini-open":"main"} id="seven-mail-main" tabIndex={-1}>
       <div className="content" role="region" aria-label={NAV.find((item)=>item.id===section)?.label??"Conteúdo"}>
         {section==="mail"&&<MailView transferDetails={<details className="mail-transfer-status">
           <summary>Detalhes de envio e recebimento</summary>
@@ -3757,7 +3768,7 @@ function UnlockedApp({ onBootReady }: { onBootReady: (ready: boolean) => void })
         {section==="tasks"&&<PersistentTasksView onOpenRelatedMessage={(messageId)=>void openRelatedMessage(messageId)}/>} 
         {section==="notes"&&<PersistentNotesView query={search}/>}
         {section==="rules"&&<PersistentRulesView onRunRules={runRulesNow}/>} 
-        {section==="settings"&&<SettingsView settings={settings} onChange={setSettings} runtime={runtime} accounts={accounts} activeAccountId={activeAccount?.id} onAccountsChange={(next)=>{setAccounts(next);if(!next.some((account)=>account.id===activeId)){setActiveId(next.find((account)=>account.isDefault)?.id??next[0]?.id);}}} signatures={signatures} onSaveSignature={saveSignature} onDeleteSignature={deleteSignature} profiles={profiles} activeProfileId={activeProfileId} onActivateProfile={activateProfile} onSaveProfile={saveProfile} onDeleteProfile={deleteProfile} onUpdateInfo={setUpdateInfo}/>}
+        {section==="settings"&&<SettingsView key={settingsTarget.revision} initialCategory={settingsTarget.category} settings={settings} onChange={setSettings} runtime={runtime} accounts={accounts} activeAccountId={activeAccount?.id} onAccountsChange={(next)=>{setAccounts(next);if(!next.some((account)=>account.id===activeId)){setActiveId(next.find((account)=>account.isDefault)?.id??next[0]?.id);}}} signatures={signatures} onSaveSignature={saveSignature} onDeleteSignature={deleteSignature} profiles={profiles} activeProfileId={activeProfileId} onActivateProfile={activateProfile} onSaveProfile={saveProfile} onDeleteProfile={deleteProfile} onUpdateInfo={setUpdateInfo}/>}
       </div>
       {geminiOpen&&<GeminiPanel signatures={signatures} key={(activeProfileId??"default")+":"+geminiCredentialEpoch+":"+(activeAccount?.id??geminiSelectedMail?.accountId??"")} accounts={profileAccounts} initialAccountId={activeAccount?.id??geminiSelectedMail?.accountId} selectedMessage={section==="mail"&&geminiSelectedMail?.accountId===(activeAccount?.id??geminiSelectedMail?.accountId)?geminiSelectedMail:undefined} composeOpen={composeOpen} onSaveSignature={saveSignature} onConnectionRequired={requireGeminiConnection} onChangeKey={()=>setGeminiConnectionMode("replace")} preferencesRequest={geminiPreferencesRequest} onClose={()=>setGeminiOpen(false)} onDraft={draft=>{setGeminiOpen(false);openDraft(draft);}}/>}
     </main>

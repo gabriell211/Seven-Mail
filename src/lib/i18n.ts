@@ -3,6 +3,7 @@ export type AppLocale = "pt-BR" | "en-US" | "es-ES";
 type Dictionary = Record<string, string>;
 
 const EN: Dictionary = {
+  "Arquivo":"File","Página Inicial":"Home","Enviar/Receber":"Send/Receive","Exibir":"View","Ajuda":"Help","Menu de comandos":"Command menu","Atualizar caixa atual":"Refresh current mailbox","Enviar/receber todas as contas":"Send/receive all accounts","Mostrar faixa de ferramentas":"Show toolbar","Recolher faixa de ferramentas":"Collapse toolbar","Leitura à direita":"Reading pane on right","Leitura abaixo":"Reading pane below","Ocultar painel de leitura":"Hide reading pane",
   "E-mail":"Mail","Calendário":"Calendar","Pessoas":"People","Tarefas":"Tasks","Notas":"Notes","Regras":"Rules","Configurações":"Settings",
   "Caixa de entrada":"Inbox","Rascunhos":"Drafts","Enviados":"Sent","Arquivados":"Archive","Spam":"Spam","Lixeira":"Trash",
   "Novo e-mail":"New mail","Nova mensagem":"New message","Nova tarefa":"New task","Novo evento":"New event","Novo contato":"New contact","Nova regra":"New rule",
@@ -45,6 +46,7 @@ const EN: Dictionary = {
 };
 
 const ES: Dictionary = {
+  "Arquivo":"Archivo","Página Inicial":"Inicio","Enviar/Receber":"Enviar/Recibir","Exibir":"Vista","Ajuda":"Ayuda","Menu de comandos":"Menú de comandos","Atualizar caixa atual":"Actualizar buzón actual","Enviar/receber todas as contas":"Enviar/recibir todas las cuentas","Mostrar faixa de ferramentas":"Mostrar barra de herramientas","Recolher faixa de ferramentas":"Contraer barra de herramientas","Leitura à direita":"Lectura a la derecha","Leitura abaixo":"Lectura abajo","Ocultar painel de leitura":"Ocultar panel de lectura",
   "E-mail":"Correo","Calendário":"Calendario","Pessoas":"Personas","Tarefas":"Tareas","Notas":"Notas","Regras":"Reglas","Configurações":"Configuración",
   "Caixa de entrada":"Bandeja de entrada","Rascunhos":"Borradores","Enviados":"Enviados","Arquivados":"Archivados","Spam":"Spam","Lixeira":"Papelera",
   "Novo e-mail":"Nuevo correo","Nova mensagem":"Nuevo mensaje","Nova tarefa":"Nueva tarea","Novo evento":"Nuevo evento","Novo contato":"Nuevo contacto","Nova regra":"Nueva regla",
