@@ -28,7 +28,9 @@ O número deve permanecer alinhado em:
 - `package.json`;
 - `package-lock.json`;
 - `src-tauri/Cargo.toml`;
-- `src-tauri/tauri.conf.json`.
+- `src-tauri/Cargo.lock` (somente o pacote `seven-mail`);
+- `src-tauri/tauri.conf.json`;
+- `.github/release-trigger` (tag `v` seguida da versão).
 
 ## Atualizações
 
@@ -39,3 +41,5 @@ A instalação continua respeitando o mecanismo nativo de cada sistema operacion
 ## Workflow
 
 O workflow de release deve permanecer acionável manualmente e por tags `v*`. Gatilho temporário por `main` pode ser usado para bootstrap de uma versão, mas deve ser removido após a publicação.
+
+Para a v1.1.4, a alteração do trigger na main gera uma release desktop em rascunho. A publicação exige CI e Microsoft Store MSIX aprovados no mesmo commit e os seis instaladores desktop com SHA-256. O MSIX oficial é distribuído como artifact do workflow da Store e sua submissão no Partner Center permanece separada.
