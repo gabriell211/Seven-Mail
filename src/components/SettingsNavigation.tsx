@@ -18,12 +18,13 @@ const CATEGORIES=[
  ["extensions","Extensões","puzzle","Gerencie as extensões do aplicativo.","plugins extensões"],
  ["about","Sobre","info","Informações, desenvolvedor, contato e atualizações do aplicativo.","versão atualização licença Gabriel Barcelos Seven Desk sistemas contato"],
 ] as const satisfies readonly (readonly [string,string,IconName,string,string])[];
-type Category=typeof CATEGORIES[number][0];
+export type SettingsCategory=typeof CATEGORIES[number][0];
+type Category=SettingsCategory;
 const normalize=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-export function SettingsNavigation({sections}:{sections:Record<Category,ReactNode>}){
- const [active,setActive]=useState<Category>("appearance");
+export function SettingsNavigation({sections,initialCategory="appearance"}:{sections:Record<Category,ReactNode>;initialCategory?:Category}){
+ const [active,setActive]=useState<Category>(initialCategory);
  const [query,setQuery]=useState("");
- const [visited,setVisited]=useState<Category[]>(["appearance"]);
+ const [visited,setVisited]=useState<Category[]>([initialCategory]);
  const matches=CATEGORIES.filter(item=>normalize(item.slice(1).join(" ")).includes(normalize(query.trim())));
  const selected=matches.find(item=>item[0]===active)??matches[0];
  const current=selected?.[0];
